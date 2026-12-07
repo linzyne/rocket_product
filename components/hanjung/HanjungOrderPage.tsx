@@ -1344,7 +1344,7 @@ const HanjungOrderPage: React.FC = () => {
                     const feeTotal = fees.reduce((n, f) => n + f.v, 0) + FEE_KEYS.reduce((n, k) => n + remainingFee(o, k), 0);
                     const goodsTotal = sum(r => r.buyAmt);
                     // 칸 묶음마다 옅은 배경으로 나눈다
-                    const buyBg = 'bg-rose-50/70', saleBg = 'bg-sky-50/80', arrBg = 'bg-amber-50/70', mBg = 'bg-violet-50/70', progBg = 'bg-emerald-50/70';
+                    const buyBg = 'bg-rose-50/70', saleBg = 'bg-sky-50/80', arrBg = 'bg-amber-50/70', mBg = 'bg-violet-50/70', progBg = 'bg-emerald-50/70', imBg = 'bg-indigo-50/70';
                     // 개당 마진 = 개당 매출가 − 개당 매입가(부대비용은 전체 수량으로 n분의 1). 판 게 없으면 모름.
                     const feePerUnit = sum(r => r.buyQty) > 0 ? feeTotal / sum(r => r.buyQty) : 0;
                     const unitMargin = (r: typeof rows[number]) => {
@@ -1353,6 +1353,13 @@ const HanjungOrderPage: React.FC = () => {
                       const cost = r.buyAmt / r.buyQty + feePerUnit;
                       return { sell: Math.round(sell), cost: Math.round(cost), margin: Math.round(sell - cost) };
                     };
+                    // 품목 마진 = 매출가 − 판 수량만큼의 매입가(개당 매입가 × 매출 수량, 부대비용 포함). 판 게 없으면 모름.
+                    const itemMargin = (r: typeof rows[number]) => {
+                      if (!r.saleQty || !r.buyQty) return null;
+                      const cost = (r.buyAmt / r.buyQty + feePerUnit) * r.saleQty;
+                      return { cost: Math.round(cost), margin: Math.round(r.saleAmt - cost) };
+                    };
+                    const marginTotal = rows.reduce((n, r) => n + (itemMargin(r)?.margin || 0), 0);
                     const num = 'px-3 text-right font-mono text-sm whitespace-nowrap';
                     const progress = (arrived: number, alloc: number, sent: number) => {
                       // 도착분 기준: 출고(발송완료) · 발송대기(배정했는데 아직 안 보냄) · 재고 = 도착 − 출고(사무실에 있는 것, 발송대기 포함)
@@ -1384,6 +1391,7 @@ const HanjungOrderPage: React.FC = () => {
                         <th rowSpan={2} className={`${mBg} text-right font-bold px-3 align-bottom rounded-t-lg`} title="개당 매출가 − 개당 매입가(부대비용은 전체 수량으로 n분의 1, 개당 같은 금액)">개당 마진</th>
                         <th rowSpan={2} className={`${arrBg} text-right font-bold px-3 align-bottom rounded-t-lg`} title="사무실에 도착한 수량">도착</th>
                         <th rowSpan={2} className={`${progBg} text-left font-bold px-3 align-bottom rounded-t-lg`} title="쿠팡에 배정한 수량, 그중 발송완료(출고)·발송대기. 재고 = 도착 − 출고">진행</th>
+                        <th rowSpan={2} className={`${imBg} text-right font-bold px-3 align-bottom rounded-t-lg`} title="품목별 마진 = 매출가 − 판 수량만큼의 매입가(개당 매입가 × 매출 수량, 부대비용 n분의 1 포함)">마진</th>
                       </tr>
                       <tr className="text-xs">
                         <th className={`${buyBg} text-right font-normal px-3 pb-1`}>수량</th>
@@ -1412,6 +1420,15 @@ const HanjungOrderPage: React.FC = () => {
                           })()}</td>
                           <td className={`${num} ${arrBg} border-t border-white ${p.received >= buyQty && buyQty > 0 ? 'text-emerald-600' : p.received > 0 ? 'text-amber-600' : 'text-gray-400'}`}>{p.received}</td>
                           <td className={`${progBg} border-t border-white py-1`}>{progress(p.received, p.allocated, sent)}</td>
+                          <td className={`${num} ${imBg} border-t border-white`}>{(() => {
+                            const m = itemMargin(rows.find(r => r.p === p)!);
+                            if (!m) return <span className="text-gray-300">-</span>;
+                            return (
+                              <span title={`매출가 ${won(saleAmt)} − 판 ${saleQty}개 매입가 ${won(m.cost)}`}>
+                                <b className={m.margin >= 0 ? 'text-emerald-600' : 'text-red-500'}>{won(m.margin)}</b>
+                              </span>
+                            );
+                          })()}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1425,6 +1442,7 @@ const HanjungOrderPage: React.FC = () => {
                         <td className={`${mBg} border-t-2 border-gray-300`} />
                         <td className={`${num} ${arrBg} border-t-2 border-gray-300`}>{sum(r => r.p.received).toLocaleString()}</td>
                         <td className={`${progBg} border-t-2 border-gray-300`}>{progress(sum(r => r.p.received), sum(r => r.p.allocated), sum(r => r.sent))}</td>
+                        <td className={`${num} ${imBg} border-t-2 border-gray-300 ${marginTotal >= 0 ? 'text-emerald-600' : 'text-red-500'}`} title="품목별 마진의 합">{won(marginTotal)}</td>
                       </tr>
                       <tr className="text-gray-700">
                         <td className="py-1 pr-3">부대비용

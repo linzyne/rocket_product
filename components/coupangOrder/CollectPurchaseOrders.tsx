@@ -18,6 +18,21 @@ const toFile = (name: string, dataUrl: string) => {
   return new File([bytes], name || '발주서.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 };
 
+// 실패하면 확장이 보낸 자취를 다운로드 폴더에 발주서수집로그_*.json으로 남긴다.
+const saveDebugLog = (status: string, debug: unknown) => {
+  try {
+    const d = new Date();
+    const p = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+    const blob = new Blob([JSON.stringify({ status, debug }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `발주서수집로그_${stamp}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch {}
+};
+
 // runToken이 바뀌면 단추를 누른 것처럼 시작하고, 끝나면 onFinish로 알린다(수집 화면이 차례로 돌릴 때).
 const CollectPurchaseOrders: React.FC<{
   onFile: (file: File) => void;
@@ -81,6 +96,7 @@ const CollectPurchaseOrders: React.FC<{
         return;
       }
       if (d.step === 'error') {
+        if (d.debug) saveDebugLog(d.status || '', d.debug);
         setRunning(false);
         setStatus('');
         doneRef.current(false, d.status || '');

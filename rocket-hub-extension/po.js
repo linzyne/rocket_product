@@ -207,7 +207,7 @@
   });
 
   // 발주번호로 쓸 값: 8~12자리 숫자. 키 이름에 po/order/purchase가 들어간 것을 먼저 믿는다.
-  const NO_RE = /^\d{8,12}$/;
+  let NO_RE = /^\d{8,12}$/;
   const NO_KEY_RE = /(^|[^a-z])(po|purchase|order)([^a-z]|$)|ponumber|pono|orderno|ordernumber|orderid|poid/i;
   const numLike = (v) => (typeof v === 'number' || typeof v === 'string') && NO_RE.test(String(v));
 
@@ -270,6 +270,18 @@
     }
     return [];
   };
+  // 실패했을 때 앱이 로그 파일로 남길 자취: 받은 JSON 주소·길이·앞부분, 화면 상태.
+  const debugInfo = (since) => ({
+    at: new Date().toISOString(),
+    page: location.pathname,
+    since: since ? new Date(since).toISOString() : '',
+    anyJson: seenJson.length,
+    searchButton: (() => { const b = searchButton(); return b ? clean(b.value || b.textContent) : null; })(),
+    dateInputs: dateInputs().map((el) => el.value),
+    orderNoInput: !!orderNoInput(),
+    rows: document.querySelectorAll('tbody tr').length,
+    json: seenJson.map((j) => ({ url: j.url, at: new Date(j.at).toISOString(), after: j.at >= since, length: j.text.length, head: j.text.slice(0, 4000) })),
+  });
 
   // "발주서번호" 입력칸(여러 개를 쉼표로 넣는 칸).
   const orderNoInput = () =>
@@ -341,9 +353,11 @@
     return out;
   };
 
+  let lastAsked = 0;
   const fail = async (message) => {
-
-    await patch({ step: 'error', status: message });
+    let debug = null;
+    try { debug = debugInfo(lastAsked); } catch (err) {}
+    await patch({ step: 'error', status: message, debug });
     try { chrome.runtime.sendMessage({ type: 'PO_DONE' }); } catch (err) {}
   };
 
@@ -358,12 +372,28 @@
     await sleep(300);
     if (!widened) await patch({ status: '입고예정일 시작 날짜를 못 바꿔서 원래 기간으로 검색해요…' });
     await patch({ status: '발주서 검색하는 중…' });
+    closePopups();
+    await sleep(300);
     const askedAt = Date.now();
+    lastAsked = askedAt;
     clickEl(searchButton());
 
     // 화면이 서버에서 받은 목록에서 발주번호를 읽는다(표를 눈으로 긁지 않는다).
-    if (!(await waitFor(() => listFromJson(askedAt).length > 0, 40000))) {
-      return fail('발주서 목록을 읽지 못했어요. 서허 로그인과 검색 조건을 확인해 주세요.');
+    // 20초 안에 안 오면 검색을 한 번 더 누른다(달력이 클릭을 먹는 경우).
+    let got = await waitFor(() => listFromJson(askedAt).length > 0, 20000);
+    if (!got) {
+      closePopups();
+      await sleep(300);
+      clickEl(searchButton());
+      got = await waitFor(() => listFromJson(askedAt).length > 0, 20000);
+    }
+    // 발주번호 자릿수가 바뀌었을 수 있으니 6~16자리로 넓혀 한 번 더 본다.
+    if (!got) {
+      NO_RE = /^\d{6,16}$/;
+      got = listFromJson(askedAt).length > 0;
+    }
+    if (!got) {
+      return fail(`발주서 목록을 읽지 못했어요(받은 응답 ${seenJson.filter((j) => j.at >= askedAt).length}개). 다운로드 폴더의 발주서수집로그를 확인해 주세요.`);
     }
     await sleep(1500);
     const all = listFromJson(askedAt);
@@ -395,6 +425,7 @@
     setInput(input, fresh.join(','));
     await sleep(500);
     const againAt = Date.now();
+    lastAsked = againAt;
     clickEl(searchButton());
     if (!(await waitFor(() => listFromJson(againAt).length > 0, 40000))) {
       return fail('고른 발주서로 다시 검색하지 못했어요.');

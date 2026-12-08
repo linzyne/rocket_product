@@ -104,8 +104,9 @@
     } catch (err) {}
     const response = await origFetch.apply(this, args);
     try {
+      // 서버가 JSON을 text/plain 등으로 보내도 받는다(앞 글자가 { [ 인지는 send가 본다).
       const type = response.headers.get('content-type') || '';
-      if (/json/i.test(type)) {
+      if (/json|text\/plain|javascript/i.test(type) || !type) {
         const url = (args[0] && args[0].url) || args[0];
         response.clone().text().then(text => send(url, text)).catch(() => {});
       }
@@ -133,7 +134,7 @@
     this.addEventListener('load', () => {
       try {
         const type = this.getResponseHeader('content-type') || '';
-        if (!/json/i.test(type)) return;
+        if (type && !/json|text\/plain|javascript/i.test(type)) return;
         if (this.responseType && this.responseType !== 'text' && this.responseType !== 'json') return;
         const text = this.responseType === 'json' ? JSON.stringify(this.response) : this.responseText;
         send(this.__rocketUrl, text);

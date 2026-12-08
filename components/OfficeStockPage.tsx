@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { HanjungOrder, subscribeHanjung, inventoryOf, nameKey, setOfficeStock } from '../data/hanjungStore';
+import { HanjungOrder, subscribeHanjung, inventoryOf, nameKey, setOfficeStock, productSummary } from '../data/hanjungStore';
 import { useProductNames } from './hanjung/OrderItemsEditor';
 import ProductThumb, { useProductImage } from './hanjung/ProductThumb';
 
@@ -48,6 +48,13 @@ const OfficeStockPage: React.FC = () => {
         e.value += x.value;
         e.parts.push(x);
         m.set(k, e);
+      }
+    }
+    // 재고가 0개인 상품도 보이게: 한중발주로 사 온 적 있는 상품은 다 줄을 둔다.
+    for (const o of orders) {
+      for (const p of productSummary(o)) {
+        const k = nameKey(p.상품이름);
+        if (!m.has(k)) m.set(k, { name: p.상품이름, arrived: 0, incoming: 0, value: 0, parts: [] });
       }
     }
     const q = search.trim().toLowerCase();
@@ -120,7 +127,7 @@ const OfficeStockPage: React.FC = () => {
                   )}
                 </td>
                 <td className={`text-right font-mono px-3 py-2 ${r.incoming > 0 ? 'text-amber-600' : 'text-gray-300'}`}>{r.incoming ? `+${r.incoming.toLocaleString()}` : '-'}</td>
-                <td className="text-right font-mono px-3 py-2">{won(r.value)}</td>
+                <td className={`text-right font-mono px-3 py-2 ${r.value ? '' : 'text-gray-300'}`}>{r.value ? won(r.value) : '-'}</td>
               </tr>
             ))}
             {!rows.length && <tr><td colSpan={4} className="text-center text-gray-400 py-10">남은 재고가 없어요.</td></tr>}

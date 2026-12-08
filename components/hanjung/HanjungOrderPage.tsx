@@ -1124,7 +1124,8 @@ const HanjungOrderPage: React.FC = () => {
                 </div>
                 {/* 사진 | 수량 | 금액. 칸 폭을 모두 고정해 카드끼리 세로로 줄이 맞는다. 사진이 많으면 사진 칸 안에서 두 줄로. */}
                 {(() => {
-                  const buyQty = products.reduce((n, p) => n + Math.max(p.ordered, p.received), 0) - products.reduce((n, p) => n + p.lost, 0);
+                  const buyQty = products.reduce((n, p) => n + Math.max(p.ordered, p.received), 0);
+                  const lostQty = products.reduce((n, p) => n + p.lost, 0);
                   const sale = rev.total;
                   const has = !!(sale && buy);
                   // 글씨는 위, 숫자는 아래. w = 칸 폭(고정)
@@ -1153,8 +1154,9 @@ const HanjungOrderPage: React.FC = () => {
                         {cell('매입', <span className="text-gray-700">{buyQty.toLocaleString()}</span>, q)}
                         {op('−')}
                         {cell('출고', <span className="text-gray-700" title={`쿠팡으로 보낸 수량(회송 뺌)\n그중 입고 ${rev.settledQty} · 입고대기 ${rev.pending - rev.unsent}${rev.lost ? ` · 분실·미입고 ${rev.lost}` : ''}${rev.unsent ? `\n배정했지만 아직 안 보낸 ${rev.unsent}개는 재고에 있어요` : ''}`}>{outQty.toLocaleString()}</span>, q)}
+                        {lostQty > 0 && <>{op('−')}{cell('분실', <span className="text-red-500" title="사무실에서 없어진 수량(분실로 적은 것)">{lostQty.toLocaleString()}</span>, q)}</>}
                         {op('=')}
-                        {cell('재고', <span className="text-gray-700" title="사무실 재고(배정 안 된 여유 + 배정했지만 아직 안 보낸 것)">{(buyQty - outQty).toLocaleString()}</span>, q)}
+                        {cell('재고', <span className="text-gray-700" title="사무실 재고(배정 안 된 여유 + 배정했지만 아직 안 보낸 것)">{(buyQty - outQty - lostQty).toLocaleString()}</span>, q)}
                       </div>
                       {bar}
                       <div className="flex items-end">

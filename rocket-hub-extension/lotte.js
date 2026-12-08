@@ -78,7 +78,7 @@
   // 새로 뜬 창이 "아직 안 올렸다"고 보고 또 올리는 일을 막기 위해서입니다.
   // 파일을 한 번 올린 뒤에는 다시 올리지 않게 막는 단계들(올리기 이후 단계 포함).
   const UPLOADED_STEPS = ['uploading', 'uploaded', 'waybillMenu', 'waybillPage', 'preview', 'waybillDone', 'verify', 'manual', 'waybills', 'error'];
-  const DONE_STEPS = ['waybills', 'error'];
+  const DONE_STEPS = ['waybills', 'error', 'reserved'];
   const CRED_KEY = 'lotteCredentials';
   const getCreds = () =>
     new Promise((resolve) => {
@@ -283,7 +283,7 @@
       });
       document.body.appendChild(panel);
     }
-    const color = p.step === 'error' ? '#dc2626' : p.step === 'manual' ? '#b45309' : p.step === 'waybills' || p.step === 'uploading' ? '#059669' : '#1d4ed8';
+    const color = p.step === 'error' ? '#dc2626' : p.step === 'manual' ? '#b45309' : p.step === 'waybills' || p.step === 'reserved' || p.step === 'uploading' ? '#059669' : '#1d4ed8';
     const btn = 'border:1px solid #d0d7e2;background:#f8fafc;border-radius:6px;padding:4px 8px;cursor:pointer;font-size:12px;';
     panel.innerHTML = `
       <div style="font-weight:700;margin-bottom:4px">${p.resumed ? '🚚 롯데 송장번호 받기' : '🚚 롯데택배 예약 올리기'}</div>
@@ -292,7 +292,7 @@
       <div style="display:flex;gap:6px">
         ${(p.step === 'manual' || (p.step === 'error' && p.uploadedAt)) && p.batchId && p.boxCount ? `<button data-act="retry" style="${btn};border-color:#bfdbfe;background:#eff6ff;color:#1d4ed8" title="예약은 다시 올리지 않고 운송장 조회부터 다시 해요">다시 조회</button>` : ''}
         <button data-act="dump" style="${btn}" title="자동 진행이 안 될 때 화면 구조를 파일로 저장해 보내주세요">화면 구조 저장</button>
-        ${p.step === 'waybills' ? '' : `<button data-act="close" style="${btn};border-color:#fecaca;background:#fff1f2;color:#b91c1c">멈춤</button>`}
+        ${p.step === 'waybills' || p.step === 'reserved' ? '' : `<button data-act="close" style="${btn};border-color:#fecaca;background:#fff1f2;color:#b91c1c">멈춤</button>`}
         <button data-act="hide" style="${btn};border-color:#bbf7d0;background:#f0fdf4;color:#047857" title="이 상자만 닫아요(진행은 그대로)">닫기</button>
       </div>`;
   };
@@ -1145,16 +1145,20 @@
     const p = await get();
     if (IS_TOP) render(p);
     // 올리기 시작한 뒤 일괄주문접수 화면이 새로 떴다 = 서버가 파일을 받았다 → 끝(창 닫기 신호).
+    // 수동 택배예약(M…)은 예약만 하고 끝낸다(운송장 출력 안 함).
+    const uploadedPatch = (q) => (/^M\d{6}-/.test(String(q.batchId || ''))
+      ? { step: 'reserved', uploadedAt: Date.now(), status: '✅ 택배 예약 완료(출력은 안 해요).' }
+      : { step: 'uploaded', uploadedAt: Date.now(), status: '택배 예약 완료. 운송장 만드는 중…' });
     if (p && p.step === 'uploading' && !IS_PREVIEW) {
       // 결과 안내창이 떠 있으면 확인을 누르고 다음 단계로.
       if (closeUploadResult()) {
-        await patch({ step: 'uploaded', uploadedAt: Date.now(), status: '택배 예약 완료. 운송장 만드는 중…' });
+        await patch(uploadedPatch(p));
         return;
       }
       // 화면이 새로 떴거나(다른 프레임) 10초가 지나면 올리기가 끝난 것으로 본다.
       const moved = !IS_TOP && p.uploaderFrame !== FRAME_ID && find(TEXT.userFile);
       if (moved || Date.now() - (p.uploadingAt || 0) > 10000) {
-        await patch({ step: 'uploaded', uploadedAt: Date.now(), status: '택배 예약 완료. 운송장 만드는 중…' });
+        await patch(uploadedPatch(p));
         return;
       }
     }

@@ -3,7 +3,7 @@ import type { SenderInfo } from '../coupangOrder/types';
 import { exportManualLotteExcel } from '../coupangOrder/utils/excelExport';
 
 // 발주 진행 상단의 수동 택배예약. 이름·전화번호·주소를 붙여 넣으면 쉽먼트 택배예약과 같은 길
-// ("로켓 서허 연동" 확장의 LOTTE_UPLOAD)로 롯데 ALPS에 한 건 예약하고, 나온 운송장번호를 보여 준다.
+// ("로켓 서허 연동" 확장의 LOTTE_UPLOAD)로 롯데 ALPS에 한 건 예약만 한다(운송장 출력 안 함).
 // 주문번호는 "M{yymmdd}-{hhmm}-001"이라 쉽먼트 기록(S…)과 섞이지 않는다.
 
 const APP = 'rocket-app-hub';
@@ -66,7 +66,8 @@ export default function ManualLotteReserve({ sender, onClose }: { sender: Sender
       }
       if (d.type !== 'LOTTE_STATUS' || d.batchId !== id) return;
       const w = Array.isArray(d.waybills) ? d.waybills.find((x: { ordNo?: string; waybill: string }) => x.ordNo === `${id}-001`) || d.waybills[0] : null;
-      if (w && w.waybill) setStatus({ batchId: id, tone: 'ok', text: '예약 완료', waybill: String(w.waybill) });
+      if (d.step === 'reserved') setStatus({ batchId: id, tone: 'ok', text: '✅ 롯데 택배 예약 완료' });
+      else if (w && w.waybill) setStatus({ batchId: id, tone: 'ok', text: '예약 완료', waybill: String(w.waybill) });
       else if (d.step === 'error' || d.step === 'manual') setStatus({ batchId: id, tone: 'err', text: `롯데: ${d.status || '진행이 멈췄어요.'}` });
       else if (d.status) setStatus({ batchId: id, tone: 'info', text: d.status });
     };

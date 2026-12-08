@@ -714,7 +714,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   const now = changes[LOTTE_KEY].newValue;
   const before = changes[LOTTE_KEY].oldValue;
   if (!now || !now.windowId || (before && before.step === now.step)) return;
-  if (now.step === 'waybills') setTimeout(() => chrome.windows.remove(now.windowId).catch(() => {}), 1500);
+  if (now.step === 'waybills' || now.step === 'reserved') setTimeout(() => chrome.windows.remove(now.windowId).catch(() => {}), 1500);
 });
 
 // 쉽먼트 일괄등록이 끝나면(발주서별 쉽먼트 번호까지 다 찾음) 서허 창을 닫는다. 멈추면(error) 확인할 수 있게 열어 둔다.

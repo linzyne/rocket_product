@@ -631,21 +631,24 @@ const HanjungOrderPage: React.FC = () => {
     saveHanjungOrder(next).catch(err => alert(`저장 실패: ${err?.message || err}`));
     record({ label, undo: () => saveHanjungOrder(o), redo: () => saveHanjungOrder(next) });
   };
-  // 발송 안 함: 배정했지만 재고가 없어 안 보낸 수량. 0이면 지운다.
+  // 못 보냄: 배정했지만 사무실에 물건이 없어 못 보낸 수량. 한 번에 두 가지를 적는다.
+  //  · 줄의 미발송 = n (보낸 수량·매출에서 뺌)
+  //  · 이 건의 분실 = n (그만큼 재고에서도 뺌 → 사무실 재고는 그대로, 매입은 손해로 남음). 분실 id는 줄에 묶어(line:키) 고치거나 지울 때 같이 바뀐다.
+  //  0이면 둘 다 지운다.
   const askNotSent = (o: HanjungOrder, l: HanjungLine, received: number) => {
     const cur = l.미발송 || 0;
     const room = Math.max(0, lineAlloc(l) - (l.회송 || 0) - received);
-    const v = prompt(`${l.발주번호} ${l.상품이름}\n배정 ${lineAlloc(l)}개 중 재고가 없어 안 보낸 수량(0이면 지움, 최대 ${room})`, String(cur || room));
-    if (v == null) return;
+    const v = prompt(`${l.발주번호} ${l.상품이름}\n배정 ${lineAlloc(l)}개 중 물건이 없어 못 보낸 수량(0이면 지움, 최대 ${room})`, cur ? String(cur) : '');
+    if (v == null || !v.trim()) return;
     const n = Math.max(0, Math.min(room, Math.floor(Number(v) || 0)));
     if (n === cur) return;
     const lines = o.lines.map(x => x.key === l.key ? (n ? { ...x, 미발송: n } : (({ 미발송: _, ...rest }) => rest)(x)) : x);
-    patchOrder(o, `${o.code} ${l.발주번호} 발송 안 함 ${n}`, { ...o, lines });
-  };
-  const addLost = (o: HanjungOrder, name: string, qty: number, memo: string) => {
-    if (!name || !(qty > 0)) return;
-    const item = { id: `${Date.now()}`, 상품이름: name, qty: Math.floor(qty), ...(memo.trim() ? { memo: memo.trim() } : {}), at: Date.now() };
-    patchOrder(o, `${o.code} 분실 ${name} ${item.qty}개`, { ...o, 분실: [...(o.분실 || []), item] });
+    const lid = `line:${l.key}`;
+    const lost = (o.분실 || []).filter(x => x.id !== lid);
+    if (n) lost.push({ id: lid, 상품이름: l.상품이름, qty: n, memo: `${l.발주번호} 못 보냄`, at: Date.now() });
+    const next: HanjungOrder = { ...o, lines, 분실: lost };
+    if (!lost.length) delete (next as Partial<HanjungOrder>).분실;
+    patchOrder(o, `${o.code} ${l.발주번호} 못 보냄 ${n}`, next);
   };
   const removeLost = (o: HanjungOrder, id: string) => {
     const left = (o.분실 || []).filter(x => x.id !== id);
@@ -1338,9 +1341,9 @@ const HanjungOrderPage: React.FC = () => {
                                   const short = q < lineAlloc(l) - (l.회송 || 0);
                                   return (
                                     <td className="text-right font-mono whitespace-nowrap">
-                                      {ns > 0 && <span className="text-gray-500 font-sans mr-1" title="재고가 없어 안 보낸 수량(보낸 수량·매출에서 빼요)">발송 안 함 {ns}</span>}
+                                      {ns > 0 && <span className="text-red-500 font-sans mr-1" title="물건이 없어 못 보낸 수량. 보낸 수량·매출에서 빼고 분실로 남겨요(손해)">못 보냄 {ns}</span>}
                                       {(short || ns > 0) && (
-                                        <button onClick={() => askNotSent(o, l, q)} title="배정했지만 재고가 없어 안 보낸 수량을 적어요" className="mr-1 px-1 border border-gray-200 rounded text-[10px] font-sans text-gray-500 bg-white hover:bg-gray-50">안 보냄</button>
+                                        <button onClick={() => askNotSent(o, l, q)} title="배정했지만 사무실에 물건이 없어 못 보낸 수량을 적어요(분실까지 한 번에)" className="mr-1 px-1 border border-gray-200 rounded text-[10px] font-sans text-gray-500 bg-white hover:bg-gray-50">못 보냄</button>
                                       )}
                                       <span className={q >= lineAlloc(l) ? 'text-emerald-600' : q > 0 ? 'text-amber-600' : 'text-red-400'} title={got ? `정산 ${won(got.total)}` : '아직 물류창고입고 기록이 없어요'}>{q}/{lineAlloc(l)}</span>
                                     </td>
@@ -1501,12 +1504,7 @@ const HanjungOrderPage: React.FC = () => {
                     );
                   })()}
                   </div>
-                  <LostBox
-                    names={products.map(p => p.상품이름)}
-                    list={o.분실 || []}
-                    onAdd={(n, q, m) => addLost(o, n, q, m)}
-                    onRemove={id => removeLost(o, id)}
-                  />
+                  <LostBox list={o.분실 || []} onRemove={id => removeLost(o, id)} />
                   </section>
                   {/* 수정 중에는 숨긴다(품목 빼기 ✕와 헷갈려 한중발주 전체를 지우는 일이 없게). */}
                   {edit?.code !== o.code && (
@@ -1539,43 +1537,20 @@ const HanjungOrderPage: React.FC = () => {
   );
 };
 
-// 분실(재고 조정): 사무실에서 없어진 수량을 상품마다 적는다. 매입은 그대로 두고 재고에서만 빠진다.
-const LostBox: React.FC<{ names: string[]; list: { id: string; 상품이름: string; qty: number; memo?: string; at: number }[]; onAdd: (name: string, qty: number, memo: string) => void; onRemove: (id: string) => void }> = ({ names, list, onAdd, onRemove }) => {
-  const [openForm, setOpenForm] = useState(false);
-  const [name, setName] = useState('');
-  const [qty, setQty] = useState('');
-  const [memo, setMemo] = useState('');
-  const short = (n: string) => n.replace(/^주노엘\s*/, '');
+// 분실 목록: 쿠팡 발주서 줄의 '못 보냄'으로 생긴 것과 예전에 적은 것. 못 보냄으로 생긴 건 그 줄에서 고친다.
+const LostBox: React.FC<{ list: { id: string; 상품이름: string; qty: number; memo?: string; at: number }[]; onRemove: (id: string) => void }> = ({ list, onRemove }) => {
+  if (!list.length) return null;
   return (
     <div className="mt-3 text-sm space-y-1">
       {list.map(x => (
         <div key={x.id} className="flex items-center gap-2 text-gray-700">
           <span className="text-red-500 font-semibold">분실</span>
-          <span className="truncate max-w-[14rem]" title={x.상품이름}>{short(x.상품이름)}</span>
+          <span className="truncate max-w-[14rem]" title={x.상품이름}>{x.상품이름.replace(/^주노엘\s*/, '')}</span>
           <b className="font-mono">{x.qty}개</b>
           <span className="text-xs text-gray-400">{new Date(x.at).toLocaleDateString()}{x.memo ? ` · ${x.memo}` : ''}</span>
-          <button onClick={() => onRemove(x.id)} title="이 분실 기록을 지워요" className="text-gray-400 hover:text-red-500">×</button>
+          {!x.id.startsWith('line:') && <button onClick={() => onRemove(x.id)} title="이 분실 기록을 지워요" className="text-gray-400 hover:text-red-500">×</button>}
         </div>
       ))}
-      {!openForm ? (
-        <button onClick={() => { setOpenForm(true); setName(n => n || names[0] || ''); }} title="사무실 재고에서 없어진 수량을 적어요(매입은 그대로, 재고에서만 빠져요)" className="px-2.5 py-1 rounded-lg border border-red-200 text-red-500 bg-white text-xs hover:bg-red-50">＋ 분실</button>
-      ) : (
-        <div className="flex flex-col gap-1.5 w-72 p-2 rounded-xl bg-white border border-red-100">
-          <select value={name} onChange={e => setName(e.target.value)} className="border rounded px-2 py-1 text-sm">
-            {names.map(n => <option key={n} value={n}>{short(n)}</option>)}
-          </select>
-          <input value={qty} onChange={e => setQty(e.target.value.replace(/[^0-9]/g, ''))} placeholder="수량" inputMode="numeric" className="border rounded px-2 py-1 text-sm" />
-          <input value={memo} onChange={e => setMemo(e.target.value)} placeholder="메모(예: 입고 때 덜 옴)" className="border rounded px-2 py-1 text-sm" />
-          <div className="flex gap-1.5">
-            <button
-              onClick={() => { onAdd(name, Number(qty), memo); setQty(''); setMemo(''); setOpenForm(false); }}
-              disabled={!name || !(Number(qty) > 0)}
-              className="px-3 py-1 rounded-lg bg-red-500 text-white text-xs disabled:opacity-40"
-            >저장</button>
-            <button onClick={() => setOpenForm(false)} className="px-3 py-1 rounded-lg border text-xs text-gray-500">취소</button>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

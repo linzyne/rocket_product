@@ -770,6 +770,12 @@ export const setOfficeStock = async (orders: HanjungOrder[], name: string, targe
     if (take <= 0) continue;
     left -= take;
     const key = orderQtyName(o.orderQty, nm);
+    // 1688로 사 온 건: 주문 수량만 줄이면 도착 수량이 그대로라 재고가 안 줄었다. 분실로 적어 재고에서 뺀다(매입은 손해로 남음).
+    if (!isHoldingOrder(o)) {
+      const lost = [...(o.분실 || []), { id: `count-${Date.now()}-${o.code}`, 상품이름: key, qty: take, memo: '재고 조사로 줄임', at: Date.now() }];
+      await saveHanjungOrder({ ...o, 분실: lost });
+      continue;
+    }
     const orderQty = { ...(o.orderQty || {}), [key]: productOrderQty(o, nm) - take };
     let receipts = o.receipts;
     if (isHoldingOrder(o)) {

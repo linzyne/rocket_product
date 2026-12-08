@@ -1360,19 +1360,19 @@ const HanjungOrderPage: React.FC = () => {
                       return { cost: Math.round(cost), margin: Math.round(r.saleAmt - cost) };
                     };
                     const marginTotal = rows.reduce((n, r) => n + (itemMargin(r)?.margin || 0), 0);
-                    const num = 'px-3 text-right font-mono text-sm whitespace-nowrap';
+                    const num = 'px-2 text-right font-mono text-sm whitespace-nowrap';
                     const progress = (arrived: number, alloc: number, sent: number) => {
                       // 도착분 기준: 출고(발송완료) · 발송대기(배정했는데 아직 안 보냄) · 재고 = 도착 − 출고(사무실에 있는 것, 발송대기 포함)
                       const wait = Math.max(0, alloc - sent);
                       const stock = Math.max(0, arrived - sent);
                       const base = Math.max(arrived, alloc) || 1;
                       return (
-                        <div className="px-3">
-                          <div className="flex h-1.5 rounded-full overflow-hidden bg-gray-200 w-28">
+                        <div className="px-2">
+                          <div className="flex h-1.5 rounded-full overflow-hidden bg-gray-200 w-24">
                             <div className="bg-emerald-500" style={{ width: `${(sent / base) * 100}%` }} />
                             <div className="bg-violet-400" style={{ width: `${(wait / base) * 100}%` }} />
                           </div>
-                          <div className="text-xs mt-0.5 w-36 flex flex-wrap gap-x-2 whitespace-nowrap">
+                          <div className="text-xs mt-0.5 w-32 flex flex-wrap gap-x-2 whitespace-nowrap">
                             <span className="text-gray-700">배정 <b>{alloc}</b></span>
                             {sent > 0 && <span className="text-emerald-600 font-semibold">발송완료 {sent}</span>}
                             {wait > 0 && <span className="text-violet-700 font-semibold">발송대기 {wait}</span>}
@@ -1386,24 +1386,24 @@ const HanjungOrderPage: React.FC = () => {
                     <thead className="text-sm text-gray-600">
                       <tr>
                         <th rowSpan={2} className="text-left font-medium py-1 pr-3 align-bottom">상품</th>
-                        <th colSpan={2} className={`${buyBg} text-center font-bold px-3 pt-1 rounded-t-lg`} title="1688에서 사 온 것">매입</th>
-                        <th colSpan={2} className={`${saleBg} text-center font-bold px-3 pt-1 rounded-t-lg`} title="쿠팡에 판 것(배정 − 회송 − 분실·미입고). 정산된 건 정산금액, 아직이면 발주금액. 부가세 포함">매출</th>
-                        <th rowSpan={2} className={`${mBg} text-right font-bold px-3 align-bottom rounded-t-lg`} title="개당 매출가 − 개당 매입가(부대비용은 전체 수량으로 n분의 1, 개당 같은 금액)">개당 마진</th>
-                        <th rowSpan={2} className={`${arrBg} text-right font-bold px-3 align-bottom rounded-t-lg`} title="사무실에 도착한 수량">도착</th>
-                        <th rowSpan={2} className={`${progBg} text-left font-bold px-3 align-bottom rounded-t-lg`} title="쿠팡에 배정한 수량, 그중 발송완료(출고)·발송대기. 재고 = 도착 − 출고">진행</th>
-                        <th rowSpan={2} className={`${imBg} text-right font-bold px-3 align-bottom rounded-t-lg`} title="품목별 마진 = 매출가 − 판 수량만큼의 매입가(개당 매입가 × 매출 수량, 부대비용 n분의 1 포함)">마진</th>
+                        <th colSpan={2} className={`${buyBg} text-center font-bold px-2 pt-1 rounded-t-lg`} title="1688에서 사 온 것">매입</th>
+                        <th colSpan={2} className={`${saleBg} text-center font-bold px-2 pt-1 rounded-t-lg`} title="쿠팡에 판 것(배정 − 회송 − 분실·미입고). 정산된 건 정산금액, 아직이면 발주금액. 부가세 포함">매출</th>
+                        <th rowSpan={2} className={`${mBg} text-right font-bold px-2 align-bottom rounded-t-lg`} title="개당 매출가 − 개당 매입가(부대비용은 전체 수량으로 n분의 1, 개당 같은 금액)">개당 마진</th>
+                        <th rowSpan={2} className={`${arrBg} text-right font-bold px-2 align-bottom rounded-t-lg`} title="사무실에 도착한 수량">도착</th>
+                        <th rowSpan={2} className={`${progBg} text-left font-bold px-2 align-bottom rounded-t-lg`} title="쿠팡에 배정한 수량, 그중 발송완료(출고)·발송대기. 재고 = 도착 − 출고">진행</th>
+                        <th rowSpan={2} className={`${imBg} text-right font-bold px-2 align-bottom rounded-t-lg`} title="품목별 마진 = 매출가 − 판 수량만큼의 매입가(개당 매입가 × 매출 수량, 부대비용 n분의 1 포함)">마진</th>
                       </tr>
                       <tr className="text-xs">
-                        <th className={`${buyBg} text-right font-normal px-3 pb-1`}>수량</th>
-                        <th className={`${buyBg} text-right font-normal px-3 pb-1`}>매입가</th>
-                        <th className={`${saleBg} text-right font-normal px-3 pb-1`}>수량</th>
-                        <th className={`${saleBg} text-right font-normal px-3 pb-1`}>매출가</th>
+                        <th className={`${buyBg} text-right font-normal px-2 pb-1`}>수량</th>
+                        <th className={`${buyBg} text-right font-normal px-2 pb-1`}>매입가</th>
+                        <th className={`${saleBg} text-right font-normal px-2 pb-1`}>수량</th>
+                        <th className={`${saleBg} text-right font-normal px-2 pb-1`}>매출가</th>
                       </tr>
                     </thead>
                     <tbody>
                       {rows.map(({ p, buyQty, buyAmt, saleQty, saleAmt, sent }) => (
                         <tr key={p.상품이름}>
-                          <td className="py-1.5 pr-3 border-t border-gray-200"><span className="inline-flex items-center gap-2 max-w-[13rem]"><ProductThumb url={imageOf(p.상품이름)} size={26} /><span className="truncate" title={p.상품이름}>{p.상품이름.replace(/^주노엘\s*/, '')}</span></span></td>
+                          <td className="py-1.5 pr-3 border-t border-gray-200"><span className="inline-flex items-center gap-2 max-w-[9rem]"><ProductThumb url={imageOf(p.상품이름)} size={26} /><span className="truncate" title={p.상품이름}>{p.상품이름.replace(/^주노엘\s*/, '')}</span></span></td>
                           <td className={`${num} ${buyBg} border-t border-white text-gray-900`}>{buyQty}</td>
                           <td className={`${num} ${buyBg} border-t border-white text-gray-700`}>{buyAmt ? won(buyAmt) : <span className="text-gray-300">-</span>}</td>
                           <td className={`${num} ${saleBg} border-t border-white text-gray-900`}>{saleQty}</td>

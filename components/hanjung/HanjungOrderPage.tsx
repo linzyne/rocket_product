@@ -1353,10 +1353,10 @@ const HanjungOrderPage: React.FC = () => {
                       const cost = r.buyAmt / r.buyQty + feePerUnit;
                       return { sell: Math.round(sell), cost: Math.round(cost), margin: Math.round(sell - cost) };
                     };
-                    // 품목 마진 = 매출가 − 판 수량만큼의 매입가(개당 매입가 × 매출 수량, 부대비용 포함). 판 게 없으면 모름.
+                    // 품목 마진 = 매출가 − 전체 매입가(사 온 수량 전부, 부대비용 n분의 1 포함). 재고가 남으면 마이너스일 수 있고, 팔릴수록 올라간다.
                     const itemMargin = (r: typeof rows[number]) => {
-                      if (!r.saleQty || !r.buyQty) return null;
-                      const cost = (r.buyAmt / r.buyQty + feePerUnit) * r.saleQty;
+                      if (!r.buyQty) return null;
+                      const cost = r.buyAmt + feePerUnit * r.buyQty;
                       return { cost: Math.round(cost), margin: Math.round(r.saleAmt - cost) };
                     };
                     const marginTotal = rows.reduce((n, r) => n + (itemMargin(r)?.margin || 0), 0);
@@ -1391,7 +1391,7 @@ const HanjungOrderPage: React.FC = () => {
                         <th rowSpan={2} className={`${mBg} text-right font-bold px-2 align-bottom rounded-t-lg`} title="개당 매출가 − 개당 매입가(부대비용은 전체 수량으로 n분의 1, 개당 같은 금액)">개당 마진</th>
                         <th rowSpan={2} className={`${arrBg} text-right font-bold px-2 align-bottom rounded-t-lg`} title="사무실에 도착한 수량">도착</th>
                         <th rowSpan={2} className={`${progBg} text-left font-bold px-2 align-bottom rounded-t-lg`} title="쿠팡에 배정한 수량, 그중 발송완료(출고)·발송대기. 재고 = 도착 − 출고">진행</th>
-                        <th rowSpan={2} className={`${imBg} text-right font-bold px-2 align-bottom rounded-t-lg`} title="품목별 마진 = 매출가 − 판 수량만큼의 매입가(개당 매입가 × 매출 수량, 부대비용 n분의 1 포함)">마진</th>
+                        <th rowSpan={2} className={`${imBg} text-right font-bold px-2 align-bottom rounded-t-lg`} title="품목별 마진 = 매출가 − 전체 매입가(사 온 수량 전부, 부대비용 n분의 1 포함). 남은 재고가 팔리면 올라가요">마진</th>
                       </tr>
                       <tr className="text-xs">
                         <th className={`${buyBg} text-right font-normal px-2 pb-1`}>수량</th>
@@ -1424,7 +1424,7 @@ const HanjungOrderPage: React.FC = () => {
                             const m = itemMargin(rows.find(r => r.p === p)!);
                             if (!m) return <span className="text-gray-300">-</span>;
                             return (
-                              <span title={`매출가 ${won(saleAmt)} − 판 ${saleQty}개 매입가 ${won(m.cost)}`}>
+                              <span title={`매출가 ${won(saleAmt)}(${saleQty}개) − 전체 매입가 ${won(m.cost)}(${buyQty}개, 부대비용 포함)`}>
                                 <b className={m.margin >= 0 ? 'text-emerald-600' : 'text-red-500'}>{won(m.margin)}</b>
                               </span>
                             );

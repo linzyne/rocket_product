@@ -293,7 +293,7 @@
         ${(p.step === 'manual' || (p.step === 'error' && p.uploadedAt)) && p.batchId && p.boxCount ? `<button data-act="retry" style="${btn};border-color:#bfdbfe;background:#eff6ff;color:#1d4ed8" title="예약은 다시 올리지 않고 운송장 조회부터 다시 해요">다시 조회</button>` : ''}
         <button data-act="dump" style="${btn}" title="자동 진행이 안 될 때 화면 구조를 파일로 저장해 보내주세요">화면 구조 저장</button>
         ${p.step === 'waybills' || p.step === 'reserved' ? '' : `<button data-act="close" style="${btn};border-color:#fecaca;background:#fff1f2;color:#b91c1c">멈춤</button>`}
-        <button data-act="hide" style="${btn};border-color:#bbf7d0;background:#f0fdf4;color:#047857" title="이 상자만 닫아요(진행은 그대로)">닫기</button>
+        ${p.step === 'waybills' || /^M\d{6}-/.test(String(p.batchId || '')) ? `<button data-act="hide" style="${btn};border-color:#bbf7d0;background:#f0fdf4;color:#047857">닫기</button>` : ''}
       </div>`;
   };
 
@@ -709,8 +709,7 @@
   // lotte-hook.js가 넘겨주면 거기서 운송장번호·수하인명을 읽는다.
   let gridRows = [];
   // 주문번호(S260930-02-1) → 목록에서 마지막으로 본 그 줄의 운송장번호. 앱이 올린 주문번호 모양만 모은다.
-  // S…= 쉽먼트 예약, M…= 발주 진행의 수동 택배예약(M261208-114045-001)
-  const ORD_RE = /^(S\d{6}-\d{2}|M\d{6}-\d{6})-\d+$/;
+  const ORD_RE = /^S\d{6}-\d{2}-\d+$/;
   const byOrder = new Map();
   // 몇 번째 박스의 주문번호·박스 수. 앱의 "이어서 하기"는 남은 박스의 주문번호(ordNos)만 넘긴다(S…-2만 남을 수도 있다).
   const ordAt = (p, i) => (Array.isArray(p.ordNos) && p.ordNos.length ? String(p.ordNos[i - 1] || '') : `${p.batchId || ''}-${String(i).padStart(3, '0')}`);

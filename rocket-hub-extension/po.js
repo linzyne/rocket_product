@@ -283,6 +283,30 @@
     json: seenJson.map((j) => ({ url: j.url, at: new Date(j.at).toISOString(), after: j.at >= since, length: j.text.length, head: j.text.slice(0, 4000) })),
   });
 
+  // JSON을 못 받을 때: 화면 표의 "발주번호" 칸에서 읽는다(보이는 줄만 나올 수 있다).
+  const listFromDom = () => {
+    for (const { heads, rows } of readGrid()) {
+      const iNo = heads.findIndex((h) => /발주\s*(서)?\s*번호/.test(h));
+      if (iNo < 0) continue;
+      const nos = [];
+      for (const cells of rows) {
+        const shift = cells.length - heads.length;
+        const v = cells[iNo + shift] !== undefined ? cells[iNo + shift] : cells[iNo];
+        const no = (String(v || '').match(/\d{8,12}/) || [])[0];
+        if (no && !nos.includes(no)) nos.push(no);
+      }
+      if (nos.length) return nos;
+    }
+    return [];
+  };
+  let usedDom = false;
+  const readList = (since) => {
+    const j = listFromJson(since);
+    if (j.length) return j;
+    if (usedDom) return listFromDom();
+    return [];
+  };
+
   // "발주서번호" 입력칸(여러 개를 쉼표로 넣는 칸).
   const orderNoInput = () =>
     Array.from(document.querySelectorAll('input, textarea')).find(
@@ -391,12 +415,19 @@
     if (!got) {
       NO_RE = /^\d{6,16}$/;
       got = listFromJson(askedAt).length > 0;
+      if (!got) NO_RE = /^\d{8,12}$/;
+    }
+    // 그래도 없으면 화면 표에서 읽는다.
+    if (!got) {
+      usedDom = true;
+      got = await waitFor(() => listFromDom().length > 0, 5000);
+      if (got) await patch({ status: '응답을 못 잡아 화면 표에서 발주번호를 읽어요…' });
     }
     if (!got) {
       return fail(`발주서 목록을 읽지 못했어요(받은 응답 ${seenJson.filter((j) => j.at >= askedAt).length}개). 다운로드 폴더의 발주서수집로그를 확인해 주세요.`);
     }
     await sleep(1500);
-    const all = listFromJson(askedAt);
+    const all = readList(askedAt);
     const last = String(pending.lastOrderNo || '');
     const hit = last ? all.indexOf(last) : -1;
     // 발주번호를 정해서 받는 경우(발주확정 양식 다시 받기): 기준번호는 보지 않는다.
@@ -427,11 +458,13 @@
     const againAt = Date.now();
     lastAsked = againAt;
     clickEl(searchButton());
-    if (!(await waitFor(() => listFromJson(againAt).length > 0, 40000))) {
+    // 표에서 읽는 중이면 예전 줄이 남아 있으니 새 목록이 그려질 때까지 기다린다.
+    if (usedDom) await sleep(3000);
+    if (!(await waitFor(() => readList(againAt).length > 0, 40000))) {
       return fail('고른 발주서로 다시 검색하지 못했어요.');
     }
     await sleep(1500);
-    const shown = listFromJson(againAt);
+    const shown = readList(againAt);
     const missing = fresh.filter((no) => !shown.includes(no));
     if (explicit && !fresh.some((no) => shown.includes(no))) {
       return fail(`발주서 ${fresh.join(', ')}를 서허 목록에서 찾지 못했어요(기간검색 밖일 수 있어요).`);

@@ -81,6 +81,22 @@ export interface HanjungOrder {
 
 export interface HanjungLost { id: string; 상품이름: string; qty: number; memo?: string; at: number }
 
+// 못 보냄: 배정했지만 사무실에 물건이 없어 못 보낸 수량 n을 줄에 적는다. 한 번에 두 가지:
+//  · 줄의 미발송 = n (보낸 수량·매출에서 뺌)
+//  · 이 건의 분실 = n (재고에서도 뺌 → 사무실 재고는 그대로, 매입은 손해로 남음). 분실 id는 줄에 묶어(line:키) 고치거나 지울 때 같이 바뀐다.
+//  n = 0이면 둘 다 지운다. 한중발주 화면·발송대기 화면이 같이 쓴다.
+export const withNotSent = (o: HanjungOrder, lineKey: string, n: number): HanjungOrder => {
+  const l = o.lines.find(x => x.key === lineKey);
+  if (!l) return o;
+  const lines = o.lines.map(x => x.key === lineKey ? (n ? { ...x, 미발송: n } : (({ 미발송: _, ...rest }) => rest)(x)) : x);
+  const lid = `line:${lineKey}`;
+  const lost = (o.분실 || []).filter(x => x.id !== lid);
+  if (n) lost.push({ id: lid, 상품이름: l.상품이름, qty: n, memo: `${l.발주번호} 못 보냄`, at: Date.now() });
+  const next: HanjungOrder = { ...o, lines, 분실: lost };
+  if (!lost.length) delete (next as Partial<HanjungOrder>).분실;
+  return next;
+};
+
 // 한중발주 부대비용 칸들(주문할 때·도착 기록 때 같은 순서로 보여준다).
 export const FEE_KEYS = ['원산지발급비', '부가세', '선박운임', '통관비', 'BL비용', '관세사비', '배송비', '작업비'] as const;
 export type FeeKey = typeof FEE_KEYS[number];

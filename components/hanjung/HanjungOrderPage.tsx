@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  HanjungOrder, HanjungLine, subscribeHanjung, deleteHanjungOrder, saveHanjungOrder, productSummary, orderTotals, productOrderQty, productUnitCost, lineAlloc, lineOut, sameName, nameKey, ordersNeedingAliasRename, FEE_KEYS, remainingFee, feeTotalOf, receiptGoodsCost, receiptFee,
+  HanjungOrder, HanjungLine, subscribeHanjung, deleteHanjungOrder, saveHanjungOrder, productSummary, orderTotals, productOrderQty, productUnitCost, lineAlloc, lineOut, withNotSent, sameName, nameKey, ordersNeedingAliasRename, FEE_KEYS, remainingFee, feeTotalOf, receiptGoodsCost, receiptFee,
 } from '../../data/hanjungStore';
 import { ReceiveRow, SentLine, subscribeReceives, settlementOf, checkReceives } from '../../data/receiveStore';
 import { ReturnMark, subscribeReturns } from '../../data/returnStore';
@@ -642,12 +642,7 @@ const HanjungOrderPage: React.FC = () => {
     if (v == null || !v.trim()) return;
     const n = Math.max(0, Math.min(room, Math.floor(Number(v) || 0)));
     if (n === cur) return;
-    const lines = o.lines.map(x => x.key === l.key ? (n ? { ...x, 미발송: n } : (({ 미발송: _, ...rest }) => rest)(x)) : x);
-    const lid = `line:${l.key}`;
-    const lost = (o.분실 || []).filter(x => x.id !== lid);
-    if (n) lost.push({ id: lid, 상품이름: l.상품이름, qty: n, memo: `${l.발주번호} 못 보냄`, at: Date.now() });
-    const next: HanjungOrder = { ...o, lines, 분실: lost };
-    if (!lost.length) delete (next as Partial<HanjungOrder>).분실;
+    const next = withNotSent(o, l.key, n);
     patchOrder(o, `${o.code} ${l.발주번호} 못 보냄 ${n}`, next);
   };
   const removeLost = (o: HanjungOrder, id: string) => {

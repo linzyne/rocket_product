@@ -6,8 +6,8 @@ import ShipmentWaybillModal from '../coupangOrder/components/ShipmentWaybillModa
 import { useHanjungBadge } from '../coupangOrder/data/useHanjungBadge';
 import { useShipmentNoSync } from '../coupangOrder/data/useShipmentNoSync';
 import { useReady } from '../coupangOrder/data/readyStore';
-import { HanjungOrder, subscribeHanjung, makeHanjungOfficeLookup } from '../../data/hanjungStore';
-import { ReceiveRow, subscribeReceives } from '../../data/receiveStore';
+import { HanjungOrder, subscribeHanjung, makeHanjungOfficeLookup, saveHanjungOrder, withNotSent, lineAlloc } from '../../data/hanjungStore';
+import { ReceiveRow, subscribeReceives, matchLine } from '../../data/receiveStore';
 import { OVERDUE_DAYS, ReturnCandidate, ReturnMark, markIgnored, markReturned, receiveStatusOf, returnId, subscribeReturns } from '../../data/returnStore';
 import { expandBoxSplit, parseBoxNo } from '../coupangOrder/utils/dataProcessor';
 import { ymdSortKey } from '../coupangOrder/utils/dateUtils';
@@ -75,6 +75,28 @@ export default function CoupangSendPage({ onGoShip, view = 'waiting' }: { onGoSh
   useEffect(() => (view === 'sent' ? subscribeReceives(setReceives) : undefined), [view]);
   useEffect(() => (view === 'sent' ? subscribeReturns(setReturnMarks) : undefined), [view]);
   const officeQtyOf = useMemo(() => makeHanjungOfficeLookup(hanjungOrders), [hanjungOrders]);
+  // 이 발주서 줄을 맡은 한중발주 줄(여러 건이 나눠 맡았으면 나중에 만든 건 — 재고를 마지막에 쓰는 건부터).
+  const hanjungLineOf = (l: ShipOutLine) => {
+    const ref = { 발주번호: String(l.발주번호 || '').trim(), skuName: l.상품이름 } as ReceiveRow;
+    for (const o of [...hanjungOrders].sort((a, b) => b.createdAt - a.createdAt)) {
+      const hl = matchLine(o, ref);
+      if (hl && lineAlloc(hl) > 0) return { o, hl };
+    }
+    return null;
+  };
+  // 못 보냄: 물건이 모자라 이 줄을 덜 보낼 때. 한중발주 줄에 못 보냄(미발송+분실)을 적는다.
+  const askNotSent = (l: ShipOutLine) => {
+    const h = hanjungLineOf(l);
+    if (!h) { alert('이 줄을 맡은 한중발주가 없어요.'); return; }
+    const { o, hl } = h;
+    const cur = hl.미발송 || 0;
+    const room = Math.max(0, lineAlloc(hl) - (hl.회송 || 0));
+    const v = prompt(`${hl.발주번호} ${hl.상품이름.replace(/^주노엘\s*/, '')}\n배정 ${lineAlloc(hl)}개 중 물건이 없어 못 보내는 수량(0이면 지움)\n${o.code}에 분실로 남아요`, cur ? String(cur) : '');
+    if (v == null || !v.trim()) return;
+    const n = Math.max(0, Math.min(room, Math.floor(Number(v) || 0)));
+    if (n === cur) return;
+    saveHanjungOrder(withNotSent(o, hl.key, n)).catch(err => alert(`저장 실패: ${err?.message || err}`));
+  };
 
   // 발송대기: 쉽먼트 완료했고 아직 안 보낸 건. 입고예정일 빠른 순.
   // 발송대기: 입고예정일이 늦은 것부터(빠른 날짜가 아래로).
@@ -375,6 +397,20 @@ export default function CoupangSendPage({ onGoShip, view = 'waiting' }: { onGoSh
                                 {hanjungBadge(line)}
                               </span>
                               <b style={{ fontSize: 12.5, whiteSpace: 'nowrap' }} title={qty !== need ? `전체 ${need}개 중 이 박스` : undefined}>{qty.toLocaleString()}개</b>
+                              {(() => {
+                                const h = hanjungLineOf(line);
+                                if (!h) return null;
+                                const ns = h.hl.미발송 || 0;
+                                return (
+                                  <button
+                                    onClick={e => { e.preventDefault(); e.stopPropagation(); askNotSent(line); }}
+                                    title="물건이 모자라 덜 보낼 때 못 보내는 수량을 적어요(한중발주에 분실로 남아요)"
+                                    style={{ ...btn(ns ? '#dc2626' : '#999', false), height: 20, padding: '0 6px', fontSize: 10.5, whiteSpace: 'nowrap' }}
+                                  >
+                                    {ns ? `못 보냄 ${ns}` : '못 보냄'}
+                                  </button>
+                                );
+                              })()}
                               <span
                                 style={{ minWidth: 44, textAlign: 'right', fontSize: 10.5, whiteSpace: 'nowrap', color: !office.qty && !office.incoming ? '#ccc' : short ? '#c0392b' : '#999', fontWeight: short ? 800 : 500 }}
                                 title={office.qty || office.incoming ? `사무실 재고(한중 여유) · 도착 ${office.qty}개${office.incoming ? ` · 오는 중 ${office.incoming}개` : ''}\n${office.names.join('\n')}` : '한중으로 넉넉히 사 둔 여유가 없어요'}
@@ -490,7 +526,17 @@ export default function CoupangSendPage({ onGoShip, view = 'waiting' }: { onGoSh
                                 <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#333' }} title={l.상품이름}>{l.상품이름}</span>
                                 <b style={{ whiteSpace: 'nowrap' }}>{l.확정수량}개</b>
                               </div>
-                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>{hanjungBadge({ 발주번호: l.발주번호, 상품이름: l.상품이름, 확정수량: keyQtyOf(l) })}{receiveBadge(l)}</div>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>{hanjungBadge({ 발주번호: l.발주번호, 상품이름: l.상품이름, 확정수량: keyQtyOf(l) })}{receiveBadge(l)}{(() => {
+                                const h = hanjungLineOf(l);
+                                if (!h) return null;
+                                const ns = h.hl.미발송 || 0;
+                                return (
+                                  <button onClick={() => askNotSent(l)} title="물건이 모자라 덜 보냈으면 못 보낸 수량을 적어요(한중발주에 분실로 남아요)"
+                                    style={{ ...btn(ns ? '#dc2626' : '#999', false), height: 20, padding: '0 6px', fontSize: 10.5, whiteSpace: 'nowrap' }}>
+                                    {ns ? `못 보냄 ${ns}` : '못 보냄'}
+                                  </button>
+                                );
+                              })()}</div>
                             </div>
                           ))}
                         </div>

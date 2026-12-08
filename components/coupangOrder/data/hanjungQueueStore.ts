@@ -151,9 +151,24 @@ export const makePlaceLookup = (
 ) => {
   const m = new Map<string, HanjungPlace[]>();
   const push = (k: string, p: HanjungPlace) => m.set(k, [...(m.get(k) || []), p]);
-  for (const o of orders) for (const l of o.lines) push(hanjungQueueKey(l), { code: o.code, qty: l.배정 ?? l.확정수량 });
-  for (const q of queue) push(q.key, { code: null, qty: queueAlloc(q) });
-  return (line: { 발주번호?: unknown; 상품이름?: unknown; 확정수량?: unknown }): HanjungPlace[] => m.get(hanjungQueueKey(line)) || [];
+  // 수량을 뺀 열쇠(발주번호·상품). 출고 줄 수량을 고치거나 박스로 나눠 수량이 달라져도 그 쿠팡 줄을 찾게 한다.
+  const loose = new Map<string, HanjungPlace[]>();
+  const looseKey = (r: { 발주번호?: unknown; 상품이름?: unknown }) => hanjungQueueKey({ 발주번호: r.발주번호, 상품이름: r.상품이름, 확정수량: '' });
+  const qtys = new Map<string, Set<string>>();
+  const add = (k: string, lk: string, qty: string, p: HanjungPlace) => {
+    push(k, p);
+    loose.set(lk, [...(loose.get(lk) || []), p]);
+    qtys.set(lk, (qtys.get(lk) || new Set()).add(qty));
+  };
+  for (const o of orders) for (const l of o.lines) add(hanjungQueueKey(l), looseKey(l), String(l.확정수량), { code: o.code, qty: l.배정 ?? l.확정수량 });
+  for (const q of queue) add(q.key, looseKey(q), String(q.확정수량), { code: null, qty: queueAlloc(q) });
+  return (line: { 발주번호?: unknown; 상품이름?: unknown; 확정수량?: unknown }): HanjungPlace[] => {
+    const exact = m.get(hanjungQueueKey(line));
+    if (exact) return exact;
+    // 정확히 맞는 게 없을 때만: 같은 발주번호·상품의 쿠팡 줄이 하나(수량 한 가지)뿐이면 그 줄로 본다.
+    const lk = looseKey(line);
+    return (qtys.get(lk)?.size === 1 && loose.get(lk)) || [];
+  };
 };
 
 // 한중발주에서 뺀 줄을 발주 대기로 돌린다. 같은 쿠팡 줄의 나머지가 이미 대기에 있으면 수량을 합친다

@@ -6,7 +6,7 @@
 // Firebase 설정이 없으면 이 기기의 localStorage에만 저장한다.
 import { collection, doc, writeBatch, deleteDoc } from 'firebase/firestore';
 import { db, ensureSignedIn, waitAtMost, onSnapshot } from '../utils/firebase';
-import { lineAlloc, productSummary } from './hanjungStore';
+import { lineAlloc, lineOut, productSummary } from './hanjungStore';
 import type { HanjungOrder, HanjungLine } from './hanjungStore';
 import type { ReturnMark } from './returnStore';
 
@@ -53,7 +53,7 @@ export const matchLine = (order: HanjungOrder, r: ReceiveRow) => {
 // 발주 줄 하나를 한중발주 여러 건이 나눠 맡을 수 있어서, 줄마다 이 건이 맡은 수량(배정)까지만 센다(금액은 그 비율만큼).
 // total = 부가세 포함(쿠팡 발주금액과 같은 기준), supply = 부가세 제외. byLine = 발주 줄 key별 이 건 몫의 입고 수량·금액.
 // 이 한중발주 줄이 쿠팡에 실제로 넣을 수 있는 수량(배정 − 회송).
-const lineCap = (l: HanjungLine) => Math.max(0, lineAlloc(l) - (l.회송 || 0));
+const lineCap = (l: HanjungLine) => lineOut(l);
 
 // marks = 쿠팡발송에서 처리한 회송·분실·미입고 기록. 분실·미입고는 lost로 돌려준다(매출에서 뺄 수량, 재고는 그대로).
 // sent = 발송완료한 출고 줄(발주번호·상품·그 출고 건에 넣은 수량). 주면 shipped로 이 건 줄마다 쿠팡으로 실제 보낸 수량(회송 뺌)을 돌려준다.

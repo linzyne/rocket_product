@@ -1874,7 +1874,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
     const opts = hjOrders.map(o => {
       const p = productSummary(o).find(x => sameName(x.상품이름, l.상품이름));
       if (!p) return null;
-      const arrivedSpare = Math.min(p.spare, Math.max(0, p.received - p.allocated));
+      const arrivedSpare = Math.min(p.spare, Math.max(0, p.received - p.allocated - p.lost));
       const open = p.received < p.ordered || !o.receipts.length;
       if (p.spare <= 0 && !open) return null;
       return { o, spare: p.spare, arrivedSpare, open };

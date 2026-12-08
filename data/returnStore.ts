@@ -13,7 +13,7 @@
 // 정산은 입고 내역으로 계산하므로 이미 빠져 있다. 여기서는 재고만 되돌린다.
 import { collection, doc, setDoc } from 'firebase/firestore';
 import { db, ensureSignedIn, onSnapshot } from '../utils/firebase';
-import { HanjungOrder, saveHanjungOrder, sameName, nameKey, lineAlloc, addHoldingStock } from './hanjungStore';
+import { HanjungOrder, saveHanjungOrder, sameName, nameKey, lineAlloc, lineOut, addHoldingStock } from './hanjungStore';
 import { ReceiveRow, norm } from './receiveStore';
 import type { ShipOut } from '../components/coupangOrder/data/shipOutStore';
 
@@ -179,7 +179,7 @@ export const markReturned = async (orders: HanjungOrder[], c: ReturnCandidate, q
     let changed = false;
     const lines = o.lines.map(l => {
       if (left <= 0 || !targets.includes(l)) return l;
-      const room = lineAlloc(l) - (l.회송 || 0);
+      const room = lineOut(l);
       const take = Math.min(room, left);
       if (take <= 0) return l;
       left -= take;

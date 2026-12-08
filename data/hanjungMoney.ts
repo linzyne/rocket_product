@@ -2,7 +2,7 @@
 //  매출(revenueOf) = 쿠팡에 배정한 수량을 판 금액(회송·분실·미입고 뺌), 부가세 포함. 정산된 건 정산금액, 아직이면 발주금액
 //  매입(buyOf)     = 이 건에 쓴 돈 전부(제품비 + 부대비용, 여유분 포함)
 //  차액 = 매출 − 매입
-import { HanjungOrder, HanjungLine, productSummary, productUnitCost, orderTotals, lineAlloc, sameName, FEE_KEYS, remainingFee, receiptFee, isHoldingOrder } from './hanjungStore';
+import { HanjungOrder, HanjungLine, productSummary, productUnitCost, orderTotals, lineAlloc, lineOut, sameName, FEE_KEYS, remainingFee, receiptFee, isHoldingOrder } from './hanjungStore';
 import { ReceiveRow, settlementOf } from './receiveStore';
 import type { ReturnMark } from './returnStore';
 import { PriceBook, priceOf } from './coupangPriceStore';
@@ -37,7 +37,7 @@ export const revenueOf = (o: HanjungOrder, settle: ReturnType<typeof settlementO
   for (const l of o.lines) {
     const alloc = lineAlloc(l);
     if (alloc <= 0) continue;
-    const eff = Math.max(0, alloc - (l.회송 || 0));
+    const eff = lineOut(l);
     sold += eff;
     const got = settle.byLine.get(l.key);
     const take = Math.min(eff, got?.qty || 0);
@@ -95,7 +95,7 @@ export const buyOf = (o: HanjungOrder) => {
     const withFee = full[i] + feePerUnit * units;
     unitCost.push({ 상품이름: p.상품이름, unit: withFee / units });
     total += withFee;
-    const left = Math.max(0, units - p.allocated);
+    const left = Math.max(0, units - p.allocated - p.lost);
     spareQty += left;
     spareCost += withFee * (left / units);
   });
@@ -109,7 +109,7 @@ export const spareValueOf = (o: HanjungOrder, rev: ReturnType<typeof revenueOf>)
   const avg = known > 0 ? rev.total / known : 0;
   let value = 0;
   for (const p of productSummary(o)) {
-    const left = Math.max(0, Math.max(p.ordered, p.received) - p.allocated);
+    const left = Math.max(0, Math.max(p.ordered, p.received) - p.allocated - p.lost);
     if (!left) continue;
     const s = rev.byProduct.find(x => sameName(x.상품이름, p.상품이름));
     const unit = s && s.qty > 0 && s.total > 0 ? s.total / s.qty : avg;

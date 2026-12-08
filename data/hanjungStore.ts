@@ -24,10 +24,15 @@ export interface HanjungLine {
   배정?: number;
   // 쉽먼트로 보냈다가 쿠팡에서 회송된 수량. 배정은 그대로 두고(다시 보낼 줄로 잡히지 않게), 이만큼은 사무실 재고로 돌아온 것으로 본다.
   회송?: number;
+  // 배정했지만 재고가 없어 안 보내기로 한 수량(쿠팡엔 미입고로 끝남). 회송처럼 보낸 수량·매출에서 빼고, 사무실 재고로 남은 것으로 본다.
+  // 실제로 물건이 없으면 그만큼을 분실(HanjungOrder.분실)로 적어 재고를 맞춘다.
+  미발송?: number;
 }
 
 // 이 한중발주가 그 쿠팡 줄에서 맡은 수량.
 export const lineAlloc = (l: HanjungLine) => l.배정 ?? l.확정수량;
+// 이 줄로 쿠팡에 실제 나간(나갈) 수량 = 배정 − 회송 − 발송 안 함.
+export const lineOut = (l: HanjungLine) => Math.max(0, lineAlloc(l) - (l.회송 || 0) - (l.미발송 || 0));
 export const lineQty = (l: HanjungLine) => l.주문수량 ?? lineAlloc(l);
 
 export interface ReceiptItem {
@@ -70,7 +75,11 @@ export interface HanjungOrder {
   // "1688 주문 가져오기"로 채운 1688 주문들(주문번호·운송장). 같은 주문을 두 번 가져오지 않게 막는 데도 쓴다.
   // items: 그 주문에서 가져온 상품 번호(없으면 주문 전체를 가져온 것으로 본다).
   orders1688?: { orderId: string; mailNos: string[]; items?: number[] }[];
+  // 사무실 재고에서 없어진 수량(분실·파손·덜 옴 등). 매입은 그대로 두고 재고에서만 뺀다(그만큼 손해로 남는다).
+  분실?: HanjungLost[];
 }
+
+export interface HanjungLost { id: string; 상품이름: string; qty: number; memo?: string; at: number }
 
 // 한중발주 부대비용 칸들(주문할 때·도착 기록 때 같은 순서로 보여준다).
 export const FEE_KEYS = ['원산지발급비', '부가세', '선박운임', '통관비', 'BL비용', '관세사비', '배송비', '작업비'] as const;
@@ -191,20 +200,22 @@ export const productOrderQty = (order: HanjungOrder, name: string) => {
 // 상품별 주문·배정·입고 수량. 상품 순서는 발주 줄 순서를 따른다.
 //  ordered  : 1688에 주문한 수량
 //  allocated: 그중 쿠팡 발주 줄에 연결한 수량
-//  spare    : 여유(주문 − 배정). 아직 어느 쿠팡 발주에도 안 쓴 수량. 주문보다 더 왔으면 온 수량 − 배정
+//  lost     : 분실로 적은 수량(재고에서 뺌)
+//  spare    : 여유(주문 − 배정 − 분실). 아직 어느 쿠팡 발주에도 안 쓴 수량. 주문보다 더 왔으면 온 수량 − 배정
 export const productSummary = (order: HanjungOrder) => {
-  const map = new Map<string, { 상품이름: string; ordered: number; allocated: number; spare: number; received: number; cost: number }>();
+  const map = new Map<string, { 상품이름: string; ordered: number; allocated: number; spare: number; received: number; cost: number; lost: number }>();
   // 이름만 조금 다른 같은 상품은 한 줄로 합친다. 보여주는 이름은 먼저 나온 것(쿠팡 발주 줄 이름).
   const entry = (name: string) => {
     const k = nameKey(name);
     let e = map.get(k);
     if (!e) {
-      e = { 상품이름: name, ordered: productOrderQty(order, name), allocated: 0, spare: 0, received: 0, cost: 0 };
+      e = { 상품이름: name, ordered: productOrderQty(order, name), allocated: 0, spare: 0, received: 0, cost: 0, lost: 0 };
       map.set(k, e);
     }
     return e;
   };
-  for (const l of order.lines) entry(l.상품이름).allocated += lineAlloc(l) - (l.회송 || 0);
+  for (const l of order.lines) entry(l.상품이름).allocated += lineOut(l);
+  for (const x of order.분실 || []) entry(x.상품이름).lost += x.qty;
   Object.keys(order.orderQty || {}).forEach(name => entry(name));
   for (const r of order.receipts) {
     for (const it of r.items) {
@@ -214,7 +225,7 @@ export const productSummary = (order: HanjungOrder) => {
     }
   }
   // 주문보다 더 온 만큼(덤·추가 도착)도 사무실에 있는 여유다.
-  map.forEach(e => { e.spare = Math.max(0, Math.max(e.ordered, e.received) - e.allocated); });
+  map.forEach(e => { e.spare = Math.max(0, Math.max(e.ordered, e.received) - e.allocated - e.lost); });
   return Array.from(map.values());
 };
 
@@ -226,7 +237,7 @@ export const makeSpareLookup = (orders: HanjungOrder[]) => {
   for (const o of orders) {
     for (const p of productSummary(o)) {
       if (p.spare <= 0) continue;
-      const arrived = Math.min(p.spare, Math.max(0, p.received - p.allocated));
+      const arrived = Math.min(p.spare, Math.max(0, p.received - p.allocated - p.lost));
       const k = nameKey(p.상품이름);
       const e = m.get(k) || { arrived: 0, incoming: 0, byOrder: [] };
       e.arrived += arrived;
@@ -475,7 +486,7 @@ export const inventoryOf = (o: HanjungOrder) =>
   productSummary(o)
     .filter(p => p.spare > 0)
     .map(p => {
-      const arrived = Math.min(p.spare, Math.max(0, p.received - p.allocated));
+      const arrived = Math.min(p.spare, Math.max(0, p.received - p.allocated - p.lost));
       const unit = unitLandedCost(o, p.상품이름);
       return { code: o.code, name: p.상품이름, spare: p.spare, arrived, incoming: p.spare - arrived, unit, value: p.spare * unit };
     });
@@ -600,7 +611,7 @@ export const planFill = (
         if (n.need <= 0) break;
         const p = productSummary(o).find(x => sameName(x.상품이름, n.line.상품이름));
         if (!p || p.spare <= 0) continue;
-        const inOffice = Math.min(p.spare, Math.max(0, p.received - p.allocated));
+        const inOffice = Math.min(p.spare, Math.max(0, p.received - p.allocated - p.lost));
         const avail = arrivedPass ? inOffice : p.spare - inOffice;
         if (avail <= 0) continue;
         const take = Math.min(avail, n.need);
@@ -729,7 +740,7 @@ export const setOfficeStock = async (orders: HanjungOrder[], name: string, targe
   const nm = name.trim();
   const arrivedOf = (o: HanjungOrder) => {
     const p = productSummary(o).find(x => sameName(x.상품이름, nm));
-    return p ? Math.min(p.spare, Math.max(0, p.received - p.allocated)) : 0;
+    return p ? Math.min(p.spare, Math.max(0, p.received - p.allocated - p.lost)) : 0;
   };
   const now = orders.reduce((n, o) => n + arrivedOf(o), 0);
   const diff = Math.max(0, Math.floor(target)) - now;

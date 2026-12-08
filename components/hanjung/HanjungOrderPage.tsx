@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  HanjungOrder, HanjungLine, subscribeHanjung, deleteHanjungOrder, saveHanjungOrder, productSummary, orderTotals, productOrderQty, productUnitCost, lineAlloc, sameName, nameKey, ordersNeedingAliasRename, FEE_KEYS, remainingFee, feeTotalOf, receiptGoodsCost, receiptFee,
+  HanjungOrder, HanjungLine, subscribeHanjung, deleteHanjungOrder, saveHanjungOrder, productSummary, orderTotals, productOrderQty, productUnitCost, lineAlloc, lineOut, sameName, nameKey, ordersNeedingAliasRename, FEE_KEYS, remainingFee, feeTotalOf, receiptGoodsCost, receiptFee,
 } from '../../data/hanjungStore';
 import { ReceiveRow, SentLine, subscribeReceives, settlementOf, checkReceives } from '../../data/receiveStore';
 import { ReturnMark, subscribeReturns } from '../../data/returnStore';
@@ -626,6 +626,33 @@ const HanjungOrderPage: React.FC = () => {
     history.redo = [];
     setHistTick(t => t + 1);
   };
+  // 한 건을 고쳐 저장하고 되돌리기에 남긴다.
+  const patchOrder = (o: HanjungOrder, label: string, next: HanjungOrder) => {
+    saveHanjungOrder(next).catch(err => alert(`저장 실패: ${err?.message || err}`));
+    record({ label, undo: () => saveHanjungOrder(o), redo: () => saveHanjungOrder(next) });
+  };
+  // 발송 안 함: 배정했지만 재고가 없어 안 보낸 수량. 0이면 지운다.
+  const askNotSent = (o: HanjungOrder, l: HanjungLine, received: number) => {
+    const cur = l.미발송 || 0;
+    const room = Math.max(0, lineAlloc(l) - (l.회송 || 0) - received);
+    const v = prompt(`${l.발주번호} ${l.상품이름}\n배정 ${lineAlloc(l)}개 중 재고가 없어 안 보낸 수량(0이면 지움, 최대 ${room})`, String(cur || room));
+    if (v == null) return;
+    const n = Math.max(0, Math.min(room, Math.floor(Number(v) || 0)));
+    if (n === cur) return;
+    const lines = o.lines.map(x => x.key === l.key ? (n ? { ...x, 미발송: n } : (({ 미발송: _, ...rest }) => rest)(x)) : x);
+    patchOrder(o, `${o.code} ${l.발주번호} 발송 안 함 ${n}`, { ...o, lines });
+  };
+  const addLost = (o: HanjungOrder, name: string, qty: number, memo: string) => {
+    if (!name || !(qty > 0)) return;
+    const item = { id: `${Date.now()}`, 상품이름: name, qty: Math.floor(qty), ...(memo.trim() ? { memo: memo.trim() } : {}), at: Date.now() };
+    patchOrder(o, `${o.code} 분실 ${name} ${item.qty}개`, { ...o, 분실: [...(o.분실 || []), item] });
+  };
+  const removeLost = (o: HanjungOrder, id: string) => {
+    const left = (o.분실 || []).filter(x => x.id !== id);
+    const next = { ...o, 분실: left };
+    if (!left.length) delete (next as Partial<HanjungOrder>).분실;
+    patchOrder(o, `${o.code} 분실 지움`, next as HanjungOrder);
+  };
   const undo = () => {
     const last = history.undo.pop();
     if (!last) return;
@@ -818,7 +845,7 @@ const HanjungOrderPage: React.FC = () => {
   //  배정은 회송을 뺀 수량(회송분은 사무실로 돌아와 다른 발주에 다시 쓰므로 두 번 세지 않는다).
   //  got = 실제 도착 수량. 주문보다 더 왔으면 그만큼은 부족이 아니다.
   const editItems = (e: { lines: HanjungLine[]; items: OrderItem[] }, o: HanjungOrder): OrderItem[] => {
-    const needOf = (n: string) => n.trim() ? e.lines.filter(l => sameName(l.상품이름, n)).reduce((sum, l) => sum + Math.max(0, lineAlloc(l) - (l.회송 || 0)), 0) : 0;
+    const needOf = (n: string) => n.trim() ? e.lines.filter(l => sameName(l.상품이름, n)).reduce((sum, l) => sum + Math.max(0, lineOut(l)), 0) : 0;
     const gotOf = (n: string) => productSummary(o).find(p => sameName(p.상품이름, n))?.received || 0;
     const listed = new Set(e.items.map(it => nameKey(it.name)));
     // 연결 줄은 있는데 품목 칸에 없는 상품(옛 데이터)도 보이게 한다.
@@ -1097,7 +1124,7 @@ const HanjungOrderPage: React.FC = () => {
                 </div>
                 {/* 사진 | 수량 | 금액. 칸 폭을 모두 고정해 카드끼리 세로로 줄이 맞는다. 사진이 많으면 사진 칸 안에서 두 줄로. */}
                 {(() => {
-                  const buyQty = products.reduce((n, p) => n + Math.max(p.ordered, p.received), 0);
+                  const buyQty = products.reduce((n, p) => n + Math.max(p.ordered, p.received), 0) - products.reduce((n, p) => n + p.lost, 0);
                   const sale = rev.total;
                   const has = !!(sale && buy);
                   // 글씨는 위, 숫자는 아래. w = 칸 폭(고정)
@@ -1305,7 +1332,17 @@ const HanjungOrderPage: React.FC = () => {
                                 {(() => {
                                   const got = settle.byLine.get(l.key);
                                   const q = got?.qty || 0;
-                                  return <td className={`text-right font-mono ${q >= lineAlloc(l) ? 'text-emerald-600' : q > 0 ? 'text-amber-600' : 'text-red-400'}`} title={got ? `정산 ${won(got.total)}` : '아직 물류창고입고 기록이 없어요'}>{q}/{lineAlloc(l)}</td>;
+                                  const ns = l.미발송 || 0;
+                                  const short = q < lineAlloc(l) - (l.회송 || 0);
+                                  return (
+                                    <td className="text-right font-mono whitespace-nowrap">
+                                      {ns > 0 && <span className="text-gray-500 font-sans mr-1" title="재고가 없어 안 보낸 수량(보낸 수량·매출에서 빼요)">발송 안 함 {ns}</span>}
+                                      {(short || ns > 0) && (
+                                        <button onClick={() => askNotSent(o, l, q)} title="배정했지만 재고가 없어 안 보낸 수량을 적어요" className="mr-1 px-1 border border-gray-200 rounded text-[10px] font-sans text-gray-500 bg-white hover:bg-gray-50">안 보냄</button>
+                                      )}
+                                      <span className={q >= lineAlloc(l) ? 'text-emerald-600' : q > 0 ? 'text-amber-600' : 'text-red-400'} title={got ? `정산 ${won(got.total)}` : '아직 물류창고입고 기록이 없어요'}>{q}/{lineAlloc(l)}</span>
+                                    </td>
+                                  );
                                 })()}
                               </tr>
                             ))}
@@ -1361,10 +1398,10 @@ const HanjungOrderPage: React.FC = () => {
                     };
                     const marginTotal = rows.reduce((n, r) => n + (itemMargin(r)?.margin || 0), 0);
                     const num = 'px-2 text-right font-mono text-sm whitespace-nowrap';
-                    const progress = (arrived: number, alloc: number, sent: number) => {
+                    const progress = (arrived: number, alloc: number, sent: number, lost = 0) => {
                       // 도착분 기준: 출고(발송완료) · 발송대기(배정했는데 아직 안 보냄) · 재고 = 도착 − 출고(사무실에 있는 것, 발송대기 포함)
                       const wait = Math.max(0, alloc - sent);
-                      const stock = Math.max(0, arrived - sent);
+                      const stock = Math.max(0, arrived - sent - lost);
                       const base = Math.max(arrived, alloc) || 1;
                       return (
                         <div className="px-2">
@@ -1376,7 +1413,8 @@ const HanjungOrderPage: React.FC = () => {
                             <span className="text-gray-700">배정 <b>{alloc}</b></span>
                             {sent > 0 && <span className="text-emerald-600 font-semibold">발송완료 {sent}</span>}
                             {wait > 0 && <span className="text-violet-700 font-semibold">발송대기 {wait}</span>}
-                            {stock > 0 && <span className="text-gray-500" title={`재고 = 도착 ${arrived} − 출고 ${sent}${wait > 0 ? `\n그중 ${wait}개는 배정됐고 아직 안 보냄` : ''}`}>재고 {stock}</span>}
+                            {lost > 0 && <span className="text-red-500 font-semibold" title="사무실에서 없어진 수량(분실·파손·덜 옴). 매입은 그대로라 손해로 남아요">분실 {lost}</span>}
+                            {stock > 0 && <span className="text-gray-500" title={`재고 = 도착 ${arrived} − 출고 ${sent}${lost ? ` − 분실 ${lost}` : ''}${wait > 0 ? `\n그중 ${wait}개는 배정됐고 아직 안 보냄` : ''}`}>재고 {stock}</span>}
                           </div>
                         </div>
                       );
@@ -1419,7 +1457,7 @@ const HanjungOrderPage: React.FC = () => {
                             );
                           })()}</td>
                           <td className={`${num} ${arrBg} border-t border-white ${p.received >= buyQty && buyQty > 0 ? 'text-emerald-600' : p.received > 0 ? 'text-amber-600' : 'text-gray-400'}`}>{p.received}</td>
-                          <td className={`${progBg} border-t border-white py-1`}>{progress(p.received, p.allocated, sent)}</td>
+                          <td className={`${progBg} border-t border-white py-1`}>{progress(p.received, p.allocated, sent, p.lost)}</td>
                           <td className={`${num} ${imBg} border-t border-white`}>{(() => {
                             const m = itemMargin(rows.find(r => r.p === p)!);
                             if (!m) return <span className="text-gray-300">-</span>;
@@ -1441,7 +1479,7 @@ const HanjungOrderPage: React.FC = () => {
                         <td className={`${num} ${saleBg} border-t-2 border-gray-300`}>{won(sum(r => r.saleAmt))}</td>
                         <td className={`${mBg} border-t-2 border-gray-300`} />
                         <td className={`${num} ${arrBg} border-t-2 border-gray-300`}>{sum(r => r.p.received).toLocaleString()}</td>
-                        <td className={`${progBg} border-t-2 border-gray-300`}>{progress(sum(r => r.p.received), sum(r => r.p.allocated), sum(r => r.sent))}</td>
+                        <td className={`${progBg} border-t-2 border-gray-300`}>{progress(sum(r => r.p.received), sum(r => r.p.allocated), sum(r => r.sent), sum(r => r.p.lost))}</td>
                         <td className={`${num} ${imBg} border-t-2 border-gray-300 ${marginTotal >= 0 ? 'text-emerald-600' : 'text-red-500'}`} title="품목별 마진의 합">{won(marginTotal)}</td>
                       </tr>
                       <tr className="text-gray-700">
@@ -1461,6 +1499,12 @@ const HanjungOrderPage: React.FC = () => {
                     );
                   })()}
                   </div>
+                  <LostBox
+                    names={products.map(p => p.상품이름)}
+                    list={o.분실 || []}
+                    onAdd={(n, q, m) => addLost(o, n, q, m)}
+                    onRemove={id => removeLost(o, id)}
+                  />
                   </section>
                   {/* 수정 중에는 숨긴다(품목 빼기 ✕와 헷갈려 한중발주 전체를 지우는 일이 없게). */}
                   {edit?.code !== o.code && (
@@ -1489,6 +1533,47 @@ const HanjungOrderPage: React.FC = () => {
       </div>
       </div>
       </div>
+    </div>
+  );
+};
+
+// 분실(재고 조정): 사무실에서 없어진 수량을 상품마다 적는다. 매입은 그대로 두고 재고에서만 빠진다.
+const LostBox: React.FC<{ names: string[]; list: { id: string; 상품이름: string; qty: number; memo?: string; at: number }[]; onAdd: (name: string, qty: number, memo: string) => void; onRemove: (id: string) => void }> = ({ names, list, onAdd, onRemove }) => {
+  const [openForm, setOpenForm] = useState(false);
+  const [name, setName] = useState('');
+  const [qty, setQty] = useState('');
+  const [memo, setMemo] = useState('');
+  const short = (n: string) => n.replace(/^주노엘\s*/, '');
+  return (
+    <div className="mt-3 text-sm space-y-1">
+      {list.map(x => (
+        <div key={x.id} className="flex items-center gap-2 text-gray-700">
+          <span className="text-red-500 font-semibold">분실</span>
+          <span className="truncate max-w-[14rem]" title={x.상품이름}>{short(x.상품이름)}</span>
+          <b className="font-mono">{x.qty}개</b>
+          <span className="text-xs text-gray-400">{new Date(x.at).toLocaleDateString()}{x.memo ? ` · ${x.memo}` : ''}</span>
+          <button onClick={() => onRemove(x.id)} title="이 분실 기록을 지워요" className="text-gray-400 hover:text-red-500">×</button>
+        </div>
+      ))}
+      {!openForm ? (
+        <button onClick={() => { setOpenForm(true); setName(n => n || names[0] || ''); }} title="사무실 재고에서 없어진 수량을 적어요(매입은 그대로, 재고에서만 빠져요)" className="px-2.5 py-1 rounded-lg border border-red-200 text-red-500 bg-white text-xs hover:bg-red-50">＋ 분실</button>
+      ) : (
+        <div className="flex flex-col gap-1.5 w-72 p-2 rounded-xl bg-white border border-red-100">
+          <select value={name} onChange={e => setName(e.target.value)} className="border rounded px-2 py-1 text-sm">
+            {names.map(n => <option key={n} value={n}>{short(n)}</option>)}
+          </select>
+          <input value={qty} onChange={e => setQty(e.target.value.replace(/[^0-9]/g, ''))} placeholder="수량" inputMode="numeric" className="border rounded px-2 py-1 text-sm" />
+          <input value={memo} onChange={e => setMemo(e.target.value)} placeholder="메모(예: 입고 때 덜 옴)" className="border rounded px-2 py-1 text-sm" />
+          <div className="flex gap-1.5">
+            <button
+              onClick={() => { onAdd(name, Number(qty), memo); setQty(''); setMemo(''); setOpenForm(false); }}
+              disabled={!name || !(Number(qty) > 0)}
+              className="px-3 py-1 rounded-lg bg-red-500 text-white text-xs disabled:opacity-40"
+            >저장</button>
+            <button onClick={() => setOpenForm(false)} className="px-3 py-1 rounded-lg border text-xs text-gray-500">취소</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

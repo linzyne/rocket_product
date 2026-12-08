@@ -49,7 +49,7 @@ export function useLineHanjung(note: (text: string) => void = t => alert(t)) {
     // 사무실 재고: 이 상품의 도착했고 배정 안 된 여유 합.
     const stock = hanjungOrders.reduce((sum, o) => {
       const p = productSummary(o).find(x => sameName(x.상품이름, line.상품이름));
-      return sum + (p ? Math.min(p.spare, Math.max(0, p.received - p.allocated)) : 0);
+      return sum + (p ? Math.min(p.spare, Math.max(0, p.received - p.allocated - p.lost)) : 0);
     }, 0);
     return { need: Number(line.확정수량) || 0, places, choices, links, stock };
   };
@@ -182,7 +182,7 @@ export function useLineHanjung(note: (text: string) => void = t => alert(t)) {
       if (left <= 0) break;
       const p = productSummary(o).find(x => sameName(x.상품이름, name));
       // 사무실에 와 있는 여유만(아직 오는 중인 건 체크 메뉴의 한중발주에서 직접 고른다).
-      const inOffice = p ? Math.min(p.spare, Math.max(0, p.received - p.allocated)) : 0;
+      const inOffice = p ? Math.min(p.spare, Math.max(0, p.received - p.allocated - p.lost)) : 0;
       if (inOffice <= 0) continue;
       const take = Math.min(inOffice, left);
       left -= take;

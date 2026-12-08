@@ -37,6 +37,7 @@ import { startConfirmUpload, subscribeConfirmJob, clearConfirmJob, ConfirmJob } 
 import { subscribeDateRequests, markDateRequested, applyCurrent, DateReq, rememberRequested, requestedOf } from '../coupangOrder/data/poDateStore';
 import { retargetBatches, saveShipmentBatch, allBoxes, patchShipmentBatch } from '../../data/shipmentStore';
 import { useIsMobile } from '../../utils/useIsMobile';
+import ManualLotteReserve from './ManualLotteReserve';
 
 // 발주 > 발주 진행. 단계마다 상자를 옆으로 두고, 발주서가 지금 단계의 상자 안에 담긴다(상자 안에서는 위아래 한 줄).
 //   발주확정 → 묶음 → 쉽먼트(택배예약·서허 일괄등록) → 출력(문서·바코드) → 발송대기 → 발송완료
@@ -434,6 +435,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
   useEffect(() => subscribeShippingSettings(({ addresses, sender }) => { setAddresses(addresses); setSender(sender); }), []);
   const [live, setLive] = useState<LiveStatus | null>(null);
   useEffect(() => subscribeLive(setLive), []);
+  const [manualLotte, setManualLotte] = useState(false);
 
   // 칸 안 자리(정렬)는 날짜변경을 적용해도 바꾸기 전 날짜·센터로 둔다(적용하자마자 박스가 다른 데로 가면 헷갈려서).
   // 날짜변경 기록의 from = "입고예정일 센터".
@@ -2032,7 +2034,12 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
           {newButton}
           {search}
           {kakaoButtons}
+          <button onClick={() => setManualLotte(v => !v)} style={{
+            padding: '5px 10px', fontSize: 12, fontWeight: 700, borderRadius: 7, cursor: 'pointer',
+            border: `1px solid ${manualLotte ? ORANGE : '#d6d3d1'}`, background: manualLotte ? '#fff7ed' : '#fff', color: manualLotte ? ORANGE : '#57534e',
+          }}>📦 수동택배예약</button>
         </div>
+        {manualLotte && <ManualLotteReserve sender={sender} onClose={() => setManualLotte(false)} />}
       </header>
 
       {/* 커다란 판 하나에 단계 칸이 옆으로 나란히(위쪽 머리줄 = 칸 제목). 발주서는 지금 단계 칸 안에 위아래 한 줄로 자리 잡는다. */}

@@ -121,6 +121,27 @@ export function exportLotteExcel(
   return { name, dataUrl: `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${base64}` };
 }
 
+// 수동 택배예약: 받는 사람 한 명(상자 하나)짜리 롯데택배 엑셀. 주문번호는 "{batchId}-001".
+export function exportManualLotteExcel(
+  recv: { name: string; phone: string; zip: string; addr: string; item?: string },
+  sender: SenderInfo,
+  batchId: string,
+): { name: string; dataUrl: string } {
+  const headers = ['주문번호', '보내는사람(지정)', '전화번호1(지정)', '전화번호2(지정)', '우편번호(지정)', '주소(지정)',
+    '받는사람', '전화번호1', '전화번호2', '우편번호', '주소', '상품명1', '상품상세1', '수량(A타입)', '배송메시지'];
+  const row = new Array(15).fill('');
+  row[0] = `${batchId}-001`;
+  row[1] = sender.name; row[2] = sender.phone1; row[3] = sender.phone2; row[4] = sender.zip; row[5] = sender.addr;
+  row[6] = recv.name; row[7] = recv.phone; row[9] = recv.zip; row[10] = recv.addr; row[11] = recv.item || recv.name;
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([headers, row]);
+  forceTextCols(ws, 1, [2, 3, 4, 7, 9]);
+  XLSX.utils.book_append_sheet(wb, ws, '롯데택배');
+  const name = `롯데택배_수동_${batchId}.xlsx`;
+  const base64 = XLSX.write(wb, { type: 'base64', bookType: 'xlsx' });
+  return { name, dataUrl: `data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,${base64}` };
+}
+
 export function exportSummaryExcel(displayRows: DisplayRow[]): void {
   const headers = ['발주번호', '물류센터', '상품이름', '확정수량', '입고예정일', '메모', '박스수량'];
   const ws_data: unknown[][] = [headers];

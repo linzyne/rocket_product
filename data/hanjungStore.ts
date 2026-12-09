@@ -77,7 +77,14 @@ export interface HanjungOrder {
   orders1688?: { orderId: string; mailNos: string[]; items?: number[] }[];
   // 사무실 재고에서 없어진 수량(분실·파손·덜 옴 등). 매입은 그대로 두고 재고에서만 뺀다(그만큼 손해로 남는다).
   분실?: HanjungLost[];
+  // 오는 중 목록에서 끌어서 정한 자리(작을수록 위). 없으면(새 건) 맨 위에 만든 순서대로.
+  sort?: number;
 }
+
+// 오는 중 목록 보여 줄 순서: 자리 안 정한 새 건이 위(최근 것부터), 그다음 정한 자리 순.
+export const displayOrder = (orders: HanjungOrder[]) =>
+  [...orders].sort((a, b) =>
+    a.sort == null && b.sort == null ? b.createdAt - a.createdAt : a.sort == null ? -1 : b.sort == null ? 1 : a.sort - b.sort);
 
 export interface HanjungLost { id: string; 상품이름: string; qty: number; memo?: string; at: number }
 
@@ -381,6 +388,24 @@ export const saveHanjungOrder = async (order: HanjungOrder) => {
   }
   await ensureSignedIn();
   await setDoc(doc(db, COLLECTION, docId(order.code)), order);
+};
+
+// 목록 자리만 바꾼다(다른 칸은 건드리지 않게 sort만 합쳐 쓴다). sorts: 고유번호 → 자리(null이면 지움).
+export const setHanjungSorts = async (sorts: Record<string, number | null>) => {
+  if (!db) {
+    const s = readLocal();
+    Object.entries(sorts).forEach(([code, v]) => {
+      if (!s[code]) return;
+      if (v == null) delete s[code].sort;
+      else s[code].sort = v;
+    });
+    writeLocal(s);
+    return;
+  }
+  await ensureSignedIn();
+  const firestore = db;
+  await Promise.all(Object.entries(sorts).map(([code, v]) =>
+    setDoc(doc(firestore, COLLECTION, docId(code)), { sort: v == null ? deleteField() : v }, { merge: true })));
 };
 
 // 발주 진행에서 발주서의 센터·입고예정일을 바꾸면(적용·직접 고치기) 한중발주에 붙은 같은 발주번호 줄도 같이 바꾼다.

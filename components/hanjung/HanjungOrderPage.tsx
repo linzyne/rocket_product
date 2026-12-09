@@ -4,7 +4,7 @@ import {
 } from '../../data/hanjungStore';
 import { ReceiveRow, SentLine, subscribeReceives, settlementOf, checkReceives } from '../../data/receiveStore';
 import { ReturnMark, subscribeReturns } from '../../data/returnStore';
-import { nextHanjungCode, closeShortOrder, planShortFill, planFill, FillPlan, FillLine } from '../../data/hanjungStore';
+import { nextHanjungCode, displayOrder, setHanjungSorts, closeShortOrder, planShortFill, planFill, FillPlan, FillLine } from '../../data/hanjungStore';
 import { useReady } from '../coupangOrder/data/readyStore';
 import { isLinesReady, startLines } from '../coupangOrder/data/lineStore';
 import { lockedLineKeys, subscribeShipOuts } from '../coupangOrder/data/shipOutStore';
@@ -693,9 +693,31 @@ const HanjungOrderPage: React.FC = () => {
   // 한 화면에 전부 보여 준다(건 통째로 단계를 나누면 일부만 보낸 건이 엉뚱한 칸에 갔다). 발송 상태는 상품마다 표에서 본다.
   const list = useMemo(() => {
     const k = search.trim().toLowerCase();
-    return orders.filter(o => !k
+    return displayOrder(orders).filter(o => !k
       || o.code.toLowerCase().includes(k) || o.lines.some(l => l.상품이름.toLowerCase().includes(k) || l.발주번호.includes(k)));
   }, [orders, search]);
+
+  // 끌어서 자리 바꾸기: 왼쪽 ⠿ 손잡이를 잡아야 끌린다(카드 안 글자 고르기·버튼과 안 겹치게).
+  // 놓으면 전체 목록에 0,1,2… 자리를 새로 매긴다(검색 중이어도 전체 순서 안에서 옮긴다).
+  const [dragArmed, setDragArmed] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [dropAt, setDropAt] = useState<{ code: string; after: boolean } | null>(null);
+  const moveOrder = (from: string, to: string, after: boolean) => {
+    const all = displayOrder(ordersRef.current).map(o => o.code);
+    if (from === to) return;
+    const next = all.filter(c => c !== from);
+    const i = next.indexOf(to);
+    if (i < 0) return;
+    next.splice(after ? i + 1 : i, 0, from);
+    if (next.join('|') === all.join('|')) return;
+    const before: Record<string, number | null> = {};
+    ordersRef.current.forEach(o => (before[o.code] = o.sort ?? null));
+    const after_: Record<string, number | null> = {};
+    next.forEach((c, idx) => (after_[c] = idx));
+    const fail = (err: any) => alert(`자리 저장 실패: ${err?.message || err}`);
+    setHanjungSorts(after_).catch(fail);
+    record({ label: `${from} 자리 옮김`, undo: () => setHanjungSorts(before), redo: () => setHanjungSorts(after_) });
+  };
 
   const handleDelete = (o: HanjungOrder) => {
     const warn = o.receipts.length ? `\n수입입고 기록 ${o.receipts.length}건도 같이 지워져요.` : '';
@@ -1083,9 +1105,37 @@ const HanjungOrderPage: React.FC = () => {
           // 입고상세내역의 지급일 = 정산예정일.
           const payDays = Array.from(new Set(settle.rows.map(r => String(r.payDate || '').slice(0, 10)).filter(Boolean))).sort();
           return (
-            <div key={o.code} className={`bg-white border-2 rounded-3xl overflow-hidden transition-shadow ${isOpen ? 'border-sky-200 shadow-md' : 'border-gray-100 shadow-sm hover:shadow-md'}`}>
+            <div
+              key={o.code}
+              draggable={dragArmed === o.code}
+              onDragStart={e => { setDragging(o.code); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', o.code); }}
+              onDragEnd={() => { setDragging(null); setDragArmed(null); setDropAt(null); }}
+              onDragOver={e => {
+                if (!dragging || dragging === o.code) return;
+                e.preventDefault();
+                const r = e.currentTarget.getBoundingClientRect();
+                const after = e.clientY > r.top + r.height / 2;
+                if (dropAt?.code !== o.code || dropAt.after !== after) setDropAt({ code: o.code, after });
+              }}
+              onDrop={e => {
+                e.preventDefault();
+                if (dragging && dropAt) moveOrder(dragging, dropAt.code, dropAt.after);
+                setDragging(null); setDragArmed(null); setDropAt(null);
+              }}
+              className={`relative bg-white border-2 rounded-3xl overflow-hidden transition-shadow ${isOpen ? 'border-sky-200 shadow-md' : 'border-gray-100 shadow-sm hover:shadow-md'} ${dragging === o.code ? 'opacity-40' : ''}`}
+            >
+              {dropAt?.code === o.code && <div className={`absolute left-3 right-3 h-1 rounded-full bg-sky-500 z-10 ${dropAt.after ? 'bottom-0' : 'top-0'}`} />}
               {/* 머리줄: 왼쪽 번호·날짜·할 일 버튼 | 오른쪽 두 줄(사진 / 수량·금액). 나머지는 펼치면 보인다. */}
-              <div className="flex items-center px-5 py-3.5 cursor-pointer hover:bg-sky-50/40" onClick={() => setOpen(isOpen ? null : o.code)}>
+              <div className="flex items-center pl-1.5 pr-5 py-3.5 cursor-pointer hover:bg-sky-50/40" onClick={() => setOpen(isOpen ? null : o.code)}>
+                <span
+                  title="잡고 위아래로 끌어서 자리 바꾸기"
+                  onMouseDown={() => setDragArmed(o.code)}
+                  onMouseUp={() => setDragArmed(null)}
+                  onClick={e => e.stopPropagation()}
+                  className="self-stretch flex items-center px-1.5 mr-1.5 text-gray-300 hover:text-gray-500 cursor-grab active:cursor-grabbing select-none text-lg"
+                >
+                  ⠿
+                </span>
                 <div className="w-36 flex-shrink-0 pr-3">
                   <button
                     onClick={e => { e.stopPropagation(); renameCode(o); }}

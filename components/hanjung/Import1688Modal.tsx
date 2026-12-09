@@ -9,6 +9,8 @@ import ProductThumb from './ProductThumb';
 // 1688 주문목록에서 담아 둔 주문을 보여주고, 1688 상품마다 앱 상품(쿠팡 발주 상품이름)을 고르게 한다.
 // 고른 짝은 기억해서 다음부터 미리 골라 둔다. 그래도 넣기 전에 사진을 나란히 보고 확인하게 한다.
 // 확인하면 상품별로 산 수량·금액(원)을 합쳐 장바구니에 넘긴다(배정·여유 계산은 장바구니가 한다).
+// 세트: 1688 상품 여러 개(예: 로즈 5 + 달빛 5)를 앱 상품 1개(5세트)로 묶는다. 수량 = 구성 상품별 산 수량 중 가장 적은 것,
+// 금액 = 구성 상품 금액 합. 묶은 것도 기억해서(links의 'set|'+열쇠) 다음에 같은 상품이면 자동으로 세트로 묶는다.
 
 export interface Import1688Result {
   products: { name: string; qty: number; cost: number }[];
@@ -18,7 +20,9 @@ export interface Import1688Result {
 // 주문 하나를 "아직 안 넣은 상품"과 "이미 넣은 상품"으로 나눈 것.
 type View = { o: Order1688; fresh: Order1688Item[]; used: Order1688Item[] };
 
-type Choice = { mode: '' | 'cart' | 'other' | 'skip'; name: string; remembered?: boolean };
+// set: 같은 값끼리 한 세트(앱 상품 1개 = 구성 상품 각 1개).
+type Choice = { mode: '' | 'cart' | 'other' | 'skip'; name: string; remembered?: boolean; set?: string };
+const setLinkKey = (it: Order1688Item) => `set|${item1688Key(it)}`;
 
 const ckey = (orderId: string, idx: number) => `${orderId}#${idx}`;
 const won = (n: number) => `${Math.round(n).toLocaleString()}원`;
@@ -110,6 +114,8 @@ const Import1688Modal: React.FC<{
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [showUsed, setShowUsed] = useState(false);
   const [saving, setSaving] = useState(false);
+  // 세트로 묶으려고 고른 1688 상품(ckey).
+  const [bundlePick, setBundlePick] = useState<Set<string>>(new Set());
   const rate = useMemo(loadCnyRate, []);
 
   useEffect(() => subscribe1688Links(setLinks), []);
@@ -157,14 +163,51 @@ const Import1688Modal: React.FC<{
           const name = links[item1688Key(it)];
           if (!name) return;
           const inCart = cart.find(c => sameName(c.name, name));
-          next[k] = { mode: inCart ? 'cart' : 'other', name: inCart ? inCart.name : name, remembered: true };
+          const nm = inCart ? inCart.name : name;
+          next[k] = { mode: inCart ? 'cart' : 'other', name: nm, remembered: true, set: links[setLinkKey(it)] ? `n:${nm}` : undefined };
         }),
       );
       return next;
     });
   }, [basket, links, cart]);
 
-  const setChoice = (k: string, c: Choice) => setChoices(prev => ({ ...prev, [k]: c }));
+  // 세트 상품의 앱 상품을 고르면 같은 세트 상품 모두에 같이 적는다. 빼기를 고르면 세트에서 뺀다.
+  const setChoice = (k: string, c: Choice) =>
+    setChoices(prev => {
+      const set = prev[k]?.set;
+      if (!set) return { ...prev, [k]: c };
+      if (c.mode === 'skip') return { ...prev, [k]: c };
+      const next = { ...prev };
+      Object.keys(next).forEach(x => { if (next[x].set === set) next[x] = { ...c, set }; });
+      return next;
+    });
+  // 고른 상품들을 한 세트로 묶는다. 이미 앱 상품을 고른 게 있으면 그 상품으로 맞춘다.
+  const makeSet = () => {
+    const keys = Array.from(bundlePick) as string[];
+    if (keys.length < 2) return;
+    const id = `s${Date.now()}`;
+    setChoices(prev => {
+      const named = keys.map(k => prev[k]).find(c => c && c.mode && c.mode !== 'skip' && c.name.trim());
+      const base: Choice = named ? { mode: named.mode, name: named.name } : { mode: '', name: '' };
+      const next = { ...prev };
+      keys.forEach(k => (next[k] = { ...base, set: id }));
+      return next;
+    });
+    setBundlePick(new Set());
+  };
+  const unSet = (set: string) =>
+    setChoices(prev => {
+      const next = { ...prev };
+      Object.keys(next).forEach(x => { if (next[x].set === set) next[x] = { ...next[x], set: undefined }; });
+      return next;
+    });
+  const toggleBundle = (k: string) =>
+    setBundlePick(prev => {
+      const n = new Set(prev);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
   // 장바구니에 없는 앱 상품도 목록에서 바로 고르게(가나다순, 장바구니 상품은 빼고).
   const otherNames = useMemo(() => {
     const seen = new Set<string>();
@@ -190,24 +233,53 @@ const Import1688Modal: React.FC<{
   );
   const itemCount = pickedOrders.reduce((s, v) => s + v.fresh.length, 0);
 
+  // 세트별 계산: 구성 상품(같은 1688 상품은 합침)별 수량 중 가장 적은 것이 세트 수, 금액은 모두 더한다.
+  const setInfo = (set: string, orders: View[]) => {
+    const per = new Map<string, { label: string; qty: number }>();
+    let cost = 0;
+    orders.forEach(v =>
+      v.fresh.forEach(it => {
+        const c = choices[ckey(v.o.orderId, it.idx)];
+        if (c?.set !== set || c.mode === 'skip') return;
+        const key = item1688Key(it);
+        const cur = per.get(key);
+        if (cur) cur.qty += it.qty;
+        else per.set(key, { label: it.spec || it.title, qty: it.qty });
+        cost += itemShareKrw(it, rate);
+      }),
+    );
+    const parts = Array.from(per.values());
+    const qty = parts.length ? Math.min(...parts.map(p => p.qty)) : 0;
+    return { parts, qty, cost, even: parts.every(p => p.qty === qty) };
+  };
+
   const apply = async () => {
     if (!pickedOrders.length || missing.length) return;
     const byName: { name: string; qty: number; cost: number }[] = [];
     const remember: Order1688Links = {};
+    const add = (name: string, qty: number, cost: number) => {
+      const cur = byName.find(p => sameName(p.name, name));
+      if (cur) {
+        cur.qty += qty;
+        cur.cost += cost;
+      } else byName.push({ name, qty, cost });
+    };
+    const sets = new Map<string, string>();
     pickedOrders.forEach(v =>
       v.fresh.forEach(it => {
         const c = choices[ckey(v.o.orderId, it.idx)];
         if (!c || c.mode === 'skip') return;
         const name = c.name.trim();
         remember[item1688Key(it)] = name;
-        const cost = itemShareKrw(it, rate);
-        const cur = byName.find(p => sameName(p.name, name));
-        if (cur) {
-          cur.qty += it.qty;
-          cur.cost += cost;
-        } else byName.push({ name, qty: it.qty, cost });
+        remember[setLinkKey(it)] = c.set ? '1' : '';
+        if (c.set) sets.set(c.set, name);
+        else add(name, it.qty, itemShareKrw(it, rate));
       }),
     );
+    sets.forEach((name, set) => {
+      const info = setInfo(set, pickedOrders);
+      add(name, info.qty, info.cost);
+    });
     setSaving(true);
     try {
       await set1688Links(remember);
@@ -255,8 +327,27 @@ const Import1688Modal: React.FC<{
               const k = ckey(o.orderId, it.idx);
               const c = choices[k] || { mode: '', name: '' };
               const bad = on && (!c.mode || (c.mode !== 'skip' && !c.name.trim()));
+              const inSet = !!c.set && c.mode !== 'skip';
+              const info = inSet ? setInfo(c.set!, fresh) : null;
               return (
-                <div key={k} className={`rounded-lg border p-2 bg-white ${bad ? 'border-red-300' : 'border-gray-100'}`}>
+                <div key={k} className={`rounded-lg border p-2 bg-white ${bad ? 'border-red-300' : inSet ? 'border-violet-300 bg-violet-50/40' : 'border-gray-100'}`}>
+                  <div className="flex items-center gap-2 mb-1 text-[11px]">
+                    {inSet && info ? (
+                      <>
+                        <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 font-bold">🔗 세트 {info.qty}개</span>
+                        <span className={info.even ? 'text-gray-500' : 'text-red-500 font-semibold'}>
+                          {info.parts.map(p => `${p.label} ${p.qty}`).join(' + ')}
+                          {!info.even && ' · 수량이 달라 남는 건 세트에 안 들어가요'}
+                        </span>
+                        <button type="button" onClick={() => unSet(c.set!)} className="ml-auto text-gray-400 underline whitespace-nowrap">세트 풀기</button>
+                      </>
+                    ) : (
+                      <label className="ml-auto flex items-center gap-1 text-gray-500 cursor-pointer">
+                        <input type="checkbox" checked={bundlePick.has(k)} onChange={() => toggleBundle(k)} />
+                        세트로 묶기
+                      </label>
+                    )}
+                  </div>
                   <div className="flex gap-2">
                     <span className="w-14 h-14 flex-shrink-0 rounded border border-gray-200 bg-gray-50 overflow-hidden">
                       {/* 1688 사진은 다른 사이트에서 부르면(리퍼러) 막히는 일이 있어 리퍼러 없이 부르고, 작은 사진이 안 되면 원본으로. */}
@@ -340,6 +431,15 @@ const Import1688Modal: React.FC<{
           )}
           {showUsed && used.map(v => renderOrder(v, true))}
         </div>
+        {bundlePick.size > 0 && (
+          <div className="px-5 py-2 border-t bg-violet-50 flex items-center gap-2 text-xs">
+            <span className="text-violet-700">{bundlePick.size}개 골랐어요 {bundlePick.size < 2 && '(2개 이상 골라 주세요)'}</span>
+            <button onClick={() => setBundlePick(new Set())} className="ml-auto text-gray-500 underline">취소</button>
+            <button onClick={makeSet} disabled={bundlePick.size < 2} className="px-3 py-1 rounded-full bg-violet-500 text-white font-bold disabled:bg-gray-300">
+              🔗 세트로 묶기 (각 1개 = 1세트)
+            </button>
+          </div>
+        )}
         <div className="px-5 py-3 border-t flex items-center gap-3">
           <span className="text-xs text-gray-500">
             {missing.length ? <span className="text-red-500 font-semibold">앱 상품을 안 고른 1688 상품이 {missing.length}개 있어요</span> : '사진을 나란히 보고 짝이 맞는지 확인해 주세요'}

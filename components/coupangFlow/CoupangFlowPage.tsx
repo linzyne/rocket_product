@@ -701,12 +701,21 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
       </span>
     );
   };
+  // 발주서 총 수량(확정수량 합). 새발주서에서 줄여 적은 수량이 있으면 그 수량으로 센다.
+  const totalQty = (list: FlowOrder[]) => list.reduce((sum, o) => {
+    const draft = o.stage === 0 ? readDraft(o.no) : null;
+    return sum + o.lines.reduce((n, l) => n + ((l.stage === 0 ? draft?.qty[l.상품이름] : undefined) ?? (Number(l.확정수량) || 0)), 0);
+  }, 0);
+  const qtyText = (list: FlowOrder[], size = 12) => (
+    <b title="총 수량(확정수량 합)" style={{ fontSize: size, color: '#111', whiteSpace: 'nowrap' }}>총 {totalQty(list).toLocaleString()}개</b>
+  );
   const subLine = (o: FlowOrder) => (
     <>
       <div style={{ fontSize: 11.5, color: '#888', marginTop: 2 }}>
         {/* 발주번호만 따로 감싼다: 앱 전체의 "발주번호 누르면 복사"(utils/copyOrderNo)가 글자가 번호 하나일 때만 복사한다. */}
         발주 <span title="눌러서 발주번호 복사" style={{ cursor: 'copy', textDecoration: 'underline dotted', textUnderlineOffset: 2 }}>{o.no}</span>
         {deadlineBadge(o.no)}
+        <span style={{ marginLeft: 6 }}>{qtyText([o])}</span>
         {/* 쉽먼트·발송대기 칸: 쉽먼트 번호와 인쇄 아이콘을 같은 줄에 */}
         {o.stage >= 2 && o.item?.shipmentNos?.[o.no] && (
           <span style={{ marginLeft: 10 }}>쉽먼트 <span
@@ -851,7 +860,6 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
   // only: 이 줄들만 그린다(박스별 보기에서 한 박스에 든 줄만).
   // boxNo: 박스별 보기의 그 박스. 나눠 담은 줄은 이 박스 몫 수량과 박스 네모를 보인다.
   const products = (o: FlowOrder, only?: FlowLine[], boxNo?: number) => {
-    const qty = o.lines.reduce((sum, l) => sum + (Number(l.확정수량) || 0), 0);
     return (
       <>
         {(only || [...o.lines].sort((a, b) => boxOrder(a) - boxOrder(b))).map((l, i) => {
@@ -1210,6 +1218,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
         <div style={{ minWidth: 0, fontSize: 11.5, color: '#888', marginTop: 2 }}>
           발주 <span title="눌러서 발주번호 복사" style={{ cursor: 'copy', textDecoration: 'underline dotted', textUnderlineOffset: 2 }}>{o.no}</span>
           {deadlineBadge(o.no)}
+          <span style={{ marginLeft: 6 }}>{qtyText([o])}</span>
           {o.stage >= 2 && o.item && (
             <span title="이 발주서의 쉽먼트 번호 넣기·고치기" onClick={() => setShipNos([o])}
               style={{ marginLeft: 6, cursor: 'pointer', color: o.item.shipmentNos?.[o.no] ? '#16a34a' : '#b45309' }}>
@@ -2136,6 +2145,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
                       })()}
                       <span style={{ fontSize: 17, fontWeight: 900, color: '#111' }}>{dayText(g.date)}</span>
                       <span style={{ fontSize: 17, fontWeight: 900, color: ORANGE }}>{Array.from(new Set(g.list.map(o => o.center.trim()).filter(Boolean))).join(' · ') || '센터 없음'}</span>
+                      {qtyText(g.list, 14)}
                       {i >= 2 && (() => {
                         // 카드의 박스 번호(출고 건 줄)로 센다. 없으면 쉽먼트 기록의 박스 수.
                         const nos = new Set(g.list.map(o => o.no));
@@ -2283,6 +2293,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
                                   {/* 발주서가 하나뿐이면 번호는 상자 머리에 이미 있으니 딱지만 */}
                                   {sorted.length > 1 && <>발주 <span title="눌러서 발주번호 복사" style={{ cursor: 'copy', textDecoration: 'underline dotted', textUnderlineOffset: 2 }}>{o.no}</span></>}
                                   {deadlineBadge(o.no)}
+                                  {sorted.length > 1 && qtyText([o])}
                                   {statusPills(o)}
                                 </div>
                                 {/* 입고예정일·센터 변경 요청 중 / 변경 완료 같은 표시도 발주서별 보기와 똑같이 */}

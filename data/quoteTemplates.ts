@@ -5,15 +5,6 @@ import { Product } from '../types';
 // customFieldNames에 실제로 "color"라는 이름을 등록할 일은 거의 없으므로 구분에 안전합니다.
 export const OPTION_FIELD_COLOR = 'color';
 
-// 견적서 엑셀의 그룹 헤더 행(headerRowNumber - 1행)에서 "노출 속성" 영역을 찾을 때 쓰는 이름.
-// normalizeHeader가 공백을 제거하므로 "노출 속성"/"노출속성" 표기는 모두 같은 값으로 비교됩니다.
-export const EXPOSURE_ATTRIBUTE_GROUP_LABEL = '노출속성';
-
-// 모든 카테고리 견적서에 공통으로 있는 기본 노출속성 항목. 등록된 특정 견적서 파일을 기준으로
-// 비교하면 그 견적서가 삭제됐을 때 더 이상 비교할 수 없으므로, 고정값으로 둡니다. 새로 견적서를
-// 등록할 때 이 목록에 없는 노출속성 항목(예: 높이)만 추가 항목 이름에 자동으로 채워 넣습니다.
-export const EXPOSURE_ATTRIBUTE_BASE_LABELS = ['색상', '수량'];
-
 // 앱에 등록된 견적서 양식 파일. 카테고리와 함께 저장되며, 상품에서 선택해 사용합니다.
 export interface QuoteTemplateRegistration {
   id: string;
@@ -405,87 +396,64 @@ const findLegalInfoCols = (
   });
 };
 
-// 견적서 엑셀의 그룹 헤더 행(headerRowNumber - 1행)에서 "노출 속성" 병합 셀이 차지하는 컬럼
-// 범위를 찾아, 그 범위 안에 실제로 적힌 항목 이름(headerRowNumber행)들을 순서대로 돌려줍니다.
-// 카테고리마다 이 영역의 컬럼 개수가 다릅니다(예: 색상만 있는 견적서도, 색상/수량/높이처럼
-// 여러 개인 견적서도 있음). 헤더로 찾을 수 없으면(그룹 이름이 다르거나 파일 구조가 다르면)
-// 빈 배열을 돌려주고, 호출하는 쪽에서 비교를 건너뜁니다.
-export const extractExposureAttributeLabels = async (
+// 견적서 엑셀의 6행(headerRowNumber 바로 다음 행)에 정확히 "필수"라고 적힌 열의 5행 항목 이름 중,
+// coveredKeys(정규화된 이름)에 없는 것만 순서대로 돌려줍니다. 법적 정보 칸은 자동으로 채워지므로
+// 뺍니다. "조건부 필수"/"선택"은 대상이 아닙니다.
+const extractUncoveredRequiredLabels = async (
   sourceArrayBuffer: ArrayBuffer,
-  template: QuoteTemplateProfile
+  template: QuoteTemplateProfile,
+  coveredKeys: Set<string>
 ): Promise<string[]> => {
   const zip = await JSZip.loadAsync(sourceArrayBuffer);
   const { doc, rowMap, resolveCellText } = await loadTemplateSheet(zip);
 
-  const groupRowNumber = template.headerRowNumber - 1;
-  const groupRowEl = rowMap.get(groupRowNumber);
   const headerRowEl = rowMap.get(template.headerRowNumber);
-  if (!groupRowEl || !headerRowEl) return [];
+  const requiredRowEl = rowMap.get(template.headerRowNumber + 1);
+  if (!headerRowEl || !requiredRowEl) return [];
 
-  const groupCells = getCellMap(groupRowEl);
   const headerCells = getCellMap(headerRowEl);
-
-  const groupCellEntry = Array.from(groupCells.entries()).find(
-    ([, cellEl]) => normalizeHeader(resolveCellText(cellEl)) === normalizeHeader(EXPOSURE_ATTRIBUTE_GROUP_LABEL)
+  const requiredCells = getCellMap(requiredRowEl);
+  const legalInfoCols = new Set(
+    template.legalInfoText
+      ? findLegalInfoCols(
+          doc,
+          rowMap,
+          template.dataStartRowNumber,
+          template.legalInfoText,
+          resolveCellText,
+          headerCells,
+          template.legalInfoExceptionKeywords
+        )
+      : []
   );
-  if (!groupCellEntry) return [];
 
-  const groupCol = colIndexFromLetter(groupCellEntry[0]);
-  let startCol = groupCol;
-  let endCol = groupCol;
-
-  const mergesEl = doc.getElementsByTagName('mergeCells')[0];
-  const merges = mergesEl
-    ? Array.from(mergesEl.getElementsByTagName('mergeCell')).map((m: any) => m.getAttribute('ref'))
-    : [];
-  for (const mergeRef of merges as string[]) {
-    const [startRef, endRef] = mergeRef.split(':');
-    if (!endRef) continue;
-    if (groupRowNumber < rowNumOf(startRef) || groupRowNumber > rowNumOf(endRef)) continue;
-    const mStartCol = colIndexFromLetter(colLetterOf(startRef));
-    const mEndCol = colIndexFromLetter(colLetterOf(endRef));
-    if (groupCol >= mStartCol && groupCol <= mEndCol) {
-      startCol = mStartCol;
-      endCol = mEndCol;
-      break;
-    }
-  }
-
-  const labels: string[] = [];
-  for (let col = startCol; col <= endCol; col++) {
-    const cellEl = headerCells.get(colLetterFromIndex(col));
-    const label = cellEl ? resolveCellText(cellEl).trim() : '';
-    if (label) labels.push(label);
-  }
-  return labels;
-};
-
-// baseLabels(기본 양식의 노출속성 항목)에 없는, newLabels 쪽에만 있는 항목 이름을 순서대로 돌려줍니다.
-export const findNewExposureAttributeLabels = (baseLabels: string[], newLabels: string[]): string[] => {
-  const baseNormalized = new Set(baseLabels.map(normalizeHeader));
-  const seen = new Set<string>();
-  return newLabels.filter(label => {
+  const labels = new Map<string, string>(); // normalized -> 원래 표시 텍스트
+  for (const [colLetter, cellEl] of requiredCells.entries()) {
+    if (resolveCellText(cellEl).trim() !== '필수') continue;
+    if (legalInfoCols.has(colIndexFromLetter(colLetter))) continue;
+    const label = resolveCellText(headerCells.get(colLetter)).trim();
     const key = normalizeHeader(label);
-    if (baseNormalized.has(key) || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+    if (!key || coveredKeys.has(key) || labels.has(key)) continue;
+    labels.set(key, label);
+  }
+  return [...labels.values()];
 };
 
-// targetFileDataUrl(견적서 파일)의 노출속성 항목을 EXPOSURE_ATTRIBUTE_BASE_LABELS(기본 항목)과
-// 비교해서, 기본 항목에는 없고 이 견적서에만 있는 항목 중 existingFieldNames(이미 추가 항목
-// 이름으로 등록돼 있는 것)에는 없는 것만 돌려줍니다. 새로 견적서를 등록할 때와, 이미 등록된
-// 견적서를 나중에 다시 비교(재동기화)할 때 양쪽에서 재사용합니다.
-export const computeMissingExposureAttributeLabels = async (
+// 견적서 파일이 6행에서 "필수"로 요구하는데 제안서 입력 항목에는 없는 항목 이름들(예: 높이, 개당
+// 수량, 출시 연도) 중, existingFieldNames에 아직 없는 것만 돌려줍니다. 견적서를 받거나 등록할 때와
+// 이미 등록된 견적서를 다시 비교할 때 씁니다.
+// "사이즈"는 고정값(one size)이 들어가긴 하지만 사람이 적는 칸이 없으므로 입력 항목에 없는 것으로
+// 봅니다. 1688 확장(xlsx-category.js)의 COVERED_HEADERS도 같은 기준이라, mapping에 항목을 더하면
+// 그쪽도 같이 고쳐야 합니다.
+export const computeMissingRequiredLabels = async (
   targetFileDataUrl: string,
   existingFieldNames: string[],
   template: QuoteTemplateProfile
 ): Promise<string[]> => {
-  const targetBuffer = dataUrlToArrayBuffer(targetFileDataUrl);
-  const targetLabels = await extractExposureAttributeLabels(targetBuffer, template);
-  return findNewExposureAttributeLabels(EXPOSURE_ATTRIBUTE_BASE_LABELS, targetLabels).filter(
-    label => !existingFieldNames.some(existing => normalizeHeader(existing) === normalizeHeader(label))
-  );
+  const coveredKeys = new Set([...Object.keys(template.mapping), ...existingFieldNames].map(normalizeHeader));
+  const sizeKey = normalizeHeader('사이즈');
+  if (!existingFieldNames.some(name => normalizeHeader(name) === sizeKey)) coveredKeys.delete(sizeKey);
+  return extractUncoveredRequiredLabels(dataUrlToArrayBuffer(targetFileDataUrl), template, coveredKeys);
 };
 
 // 한 상품에 대해, 컬럼 번호 -> 실제로 채워질 값을 계산합니다. 실제로 셀에 쓰는 fillQuoteWorkbook과
@@ -599,43 +567,9 @@ export const ensureRequiredCustomFields = async (
   template: QuoteTemplateProfile,
   products: Product[]
 ): Promise<Product[]> => {
-  const zip = await JSZip.loadAsync(sourceArrayBuffer);
-  const { doc, rowMap, resolveCellText } = await loadTemplateSheet(zip);
-
-  const headerRowEl = rowMap.get(template.headerRowNumber);
-  const requiredRowEl = rowMap.get(template.headerRowNumber + 1);
-  if (!headerRowEl || !requiredRowEl) return products;
-
-  const headerCells = getCellMap(headerRowEl);
-  const requiredCells = getCellMap(requiredRowEl);
   const mappingKeys = new Set(Object.keys(template.mapping).map(normalizeHeader));
-
-  const legalInfoCols = new Set(
-    template.legalInfoText
-      ? findLegalInfoCols(
-          doc,
-          rowMap,
-          template.dataStartRowNumber,
-          template.legalInfoText,
-          resolveCellText,
-          headerCells,
-          template.legalInfoExceptionKeywords
-        )
-      : []
-  );
-
-  const unmappedRequiredLabels = new Map<string, string>(); // normalized -> 원래 표시 텍스트
-  for (const [colLetter, cellEl] of requiredCells.entries()) {
-    if (resolveCellText(cellEl).trim() !== '필수') continue;
-    const col = colIndexFromLetter(colLetter);
-    if (legalInfoCols.has(col)) continue; // 법적 정보 칸(예외 제외)은 자동으로 채워지므로 제외
-    const headerCellEl = headerCells.get(colLetter);
-    const label = headerCellEl ? resolveCellText(headerCellEl).trim() : '';
-    if (!label) continue;
-    const normalized = normalizeHeader(label);
-    if (mappingKeys.has(normalized)) continue; // 이미 내장 항목으로 채워지는 컬럼은 제외
-    if (!unmappedRequiredLabels.has(normalized)) unmappedRequiredLabels.set(normalized, label);
-  }
+  const labels = await extractUncoveredRequiredLabels(sourceArrayBuffer, template, mappingKeys);
+  const unmappedRequiredLabels = new Map(labels.map(label => [normalizeHeader(label), label]));
   if (unmappedRequiredLabels.size === 0) return products;
 
   return products.map(product => {

@@ -66,6 +66,12 @@
     .rc-option-card:has(.rc-option-body[hidden]) .rc-option-top { margin-bottom:0; }
     .rc-option-top input[type="checkbox"] { flex:0 0 auto; width:16px; height:16px; accent-color:#f97316; }
     .rc-option-label { flex:1 1 auto; min-width:0; margin:0; color:#dc2626; }
+    .rc-box.rc-has-required { width:420px; }
+    .rc-option-required { display:flex; flex-wrap:wrap; gap:6px; flex:0 1 auto; max-width:60%; }
+    .rc-option-required:empty { display:none; }
+    .rc-required-field { width:72px; font-size:10px; font-weight:700; line-height:1.2; color:#dc2626; }
+    .rc-required-field .rc-input { margin-top:2px; padding:5px 6px; font-weight:400; }
+    .rc-required-field .rc-input.rc-bad { border-color:#dc2626; background:#fef2f2; }
     .rc-option-toggle { flex:0 0 auto; background:transparent; border:none; color:#64748b; cursor:pointer; font-size:13px; line-height:1; padding:2px 6px; }
     .rc-option-toggle:hover { color:#0f172a; }
     .rc-option-remove { flex:0 0 auto; background:transparent; border:none; color:#64748b; cursor:pointer; font-size:18px; line-height:1; padding:2px 4px; }
@@ -1239,6 +1245,8 @@
       // 공급가/판매가 칩을 직접 클릭해서 고친 값. null이면 마진율 계산값을 그대로 쓴다.
       supplyPriceOverride: null,
       sellingPriceOverride: null,
+      // 견적서 필수 항목(높이 등) 이름 -> 적은 값.
+      customFields: {},
       // 사이즈/가격 설정 칸을 접어서 옵션명만 보이게 할지 여부(펼침 상태는 행마다 따로 기억).
       collapsed: true,
       ...overrides,
@@ -1259,6 +1267,7 @@
         price: r.price ?? '',
         supplyPriceOverride: typeof r.supplyPriceOverride === 'number' ? r.supplyPriceOverride : null,
         sellingPriceOverride: typeof r.sellingPriceOverride === 'number' ? r.sellingPriceOverride : null,
+        customFields: { ...(r.customFields || {}) },
         pristine: false,
         collapsed: true,
         // 대표이미지 지정이 행 id로 걸려 있어서, 되살릴 때도 같은 id를 쓴다.
@@ -1298,8 +1307,8 @@
     // 삭제, "적용" 버튼 등 상태가 바뀌는 모든 지점에서 호출한다.
     function persistWork() {
       saveWorkDraft({
-        rows: rows.map(({ id, label, width, height, depth, price, checked, supplyPriceOverride, sellingPriceOverride }) =>
-          ({ id, label, width, height, depth, price, checked, supplyPriceOverride, sellingPriceOverride })),
+        rows: rows.map(({ id, label, width, height, depth, price, checked, supplyPriceOverride, sellingPriceOverride, customFields }) =>
+          ({ id, label, width, height, depth, price, checked, supplyPriceOverride, sellingPriceOverride, customFields })),
         previewCny: cnyPreviewInput.value,
         previewWidth: widthPreviewInput.value,
         previewHeight: heightPreviewInput.value,
@@ -1568,7 +1577,64 @@
       });
     });
 
+    // 받아둔 견적서 6행에 "필수"인데 제안서 입력 항목에는 없는 항목들(예: 봉제인형의 높이).
+    const getRequiredFields = () => (categoryQuote && categoryQuote.requiredFields) || [];
+
+    const getRequiredValue = (row, name) => {
+      if (row.customFields[name] !== undefined) return row.customFields[name];
+      // 앱과 같은 규칙: 출시 연도는 올해로 채워둔다.
+      return /^출시(연도|년도)$/.test(name.replace(/\s+/g, '')) ? `${new Date().getFullYear()}년` : '';
+    };
+
+    // 비어 있거나 "30"처럼 단위 없이 숫자만 있으면 쿠팡에서 반려된다.
+    const markRequiredInput = (input) => {
+      const value = input.value.trim();
+      input.classList.toggle('rc-bad', value === '' || /^[0-9]+([.,][0-9]+)*$/.test(value));
+    };
+
+    // 옵션명 오른쪽에 필수 항목 칸을 붙인다. 첫 옵션에 적으면 아직 따로 안 적은 나머지 옵션에도
+    // 같이 채운다(앱의 추가 항목과 같은 방식).
+    function renderRequiredInputs(row, wrapperEl) {
+      const holder = wrapperEl.querySelector('.rc-option-required');
+      holder.innerHTML = '';
+      getRequiredFields().forEach((name) => {
+        const label = document.createElement('label');
+        label.className = 'rc-required-field';
+        label.textContent = `${name} *`;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'rc-input rc-required-input';
+        input.dataset.field = name;
+        input.placeholder = '예: 30cm';
+        input.title = `${name}: 견적서 필수 항목입니다. 숫자 뒤에 단위까지 적어주세요 (예: 30cm, 2개).`;
+        input.value = getRequiredValue(row, name);
+        markRequiredInput(input);
+        input.addEventListener('input', () => {
+          const before = getRequiredValue(row, name);
+          row.customFields[name] = input.value;
+          markRequiredInput(input);
+          if (rows[0] === row) {
+            rows.slice(1).forEach((other) => {
+              const current = getRequiredValue(other, name);
+              if (current && current !== before) return;
+              other.customFields[name] = input.value;
+              const otherInput = Array.from(optionRowsEl.querySelectorAll(`[data-row-id="${other.id}"] .rc-required-input`))
+                .find((el) => el.dataset.field === name);
+              if (otherInput) {
+                otherInput.value = input.value;
+                markRequiredInput(otherInput);
+              }
+            });
+          }
+          persistWork();
+        });
+        label.appendChild(input);
+        holder.appendChild(label);
+      });
+    }
+
     function renderOptionRows() {
+      box.classList.toggle('rc-has-required', getRequiredFields().length > 0);
       optionRowsEl.innerHTML = '';
       rows.forEach((row) => {
         const wrapperEl = document.createElement('div');
@@ -1578,6 +1644,7 @@
           <div class="rc-option-top">
             <input type="checkbox" class="rc-opt-checked" ${row.checked ? 'checked' : ''} aria-label="옵션 선택" />
             <input type="text" class="rc-input rc-option-label" placeholder="옵션명(예: 빨강)" value="${row.label.replace(/"/g, '&quot;')}" />
+            <div class="rc-option-required"></div>
             <button type="button" class="rc-option-toggle" aria-label="가격 설정 접기/펼치기" aria-expanded="${row.collapsed ? 'false' : 'true'}" title="가격/사이즈 설정 접기·펼치기">${row.collapsed ? '▸' : '▾'}</button>
             <button type="button" class="rc-option-calc-btn" aria-label="마진 계산기" title="마진 계산기 (앱과 동일한 계산기 팝업)">🧮</button>
             <button type="button" class="rc-option-remove" aria-label="옵션 삭제" title="옵션 삭제">×</button>
@@ -1602,6 +1669,8 @@
         const bodyEl = wrapperEl.querySelector('.rc-option-body');
         const [widthInput, heightInput, depthInput] = wrapperEl.querySelectorAll('.rc-option-dim');
         const priceInput = wrapperEl.querySelector('.rc-option-price');
+
+        renderRequiredInputs(row, wrapperEl);
 
         const calcEl = buildCalcEl(row);
 
@@ -1754,6 +1823,20 @@
       if (!response.ok) quoteStatusEl.textContent = `견적서를 받지 못했습니다: ${response.error}`;
     };
 
+    // 견적서 파일에서 필수 항목을 읽어 옵션 오른쪽에 칸을 만든다.
+    const loadRequiredFields = async (dataUrl) => {
+      const quote = categoryQuote;
+      try {
+        quote.requiredFields = await window.__rocketReadRequiredFields(dataUrl);
+      } catch (err) {
+        console.warn('[로켓제안] 견적서 필수 항목을 읽지 못했습니다', err);
+        showToast('견적서 필수 항목을 읽지 못했습니다. 로켓 앱에서 확인해주세요.', true);
+      }
+      if (categoryQuote !== quote) return;
+      renderOptionRows();
+      persistWork();
+    };
+
     const showQuoteDone = () => {
       quoteResultsEl.innerHTML = '';
       quoteStatusEl.innerHTML = '';
@@ -1814,6 +1897,8 @@
 
         quoteResultsEl.innerHTML = '';
         quoteStatusEl.textContent = '견적서를 확인하는 중입니다...';
+
+        await loadRequiredFields(dataUrl);
 
         // 견적서의 카테고리 칸은 드롭다운이라 파일에 든 값 그대로 넣어야 한다. 파일을 열어 그
         // 목록을 읽고, 여러 개면 여기서 고르게 한다(못 읽으면 앱이 물어본다).
@@ -2153,7 +2238,7 @@
     }
     renderKeywordWords();
 
-    const isOptionRowInput = (el) => el.classList && (el.classList.contains('rc-option-label') || el.classList.contains('rc-option-dim') || el.classList.contains('rc-option-price'));
+    const isOptionRowInput = (el) => el.classList && (el.classList.contains('rc-option-label') || el.classList.contains('rc-option-dim') || el.classList.contains('rc-option-price') || el.classList.contains('rc-required-input'));
 
     // draft에는 편집된 값과 함께, 이 값이 어느 상품 페이지에서 저장된 것인지(guessedSku)도 같이
     // 남겨서, 다음에 모달을 열 때 "같은 상품으로 돌아온 것"인지 판별할 수 있게 한다.
@@ -2250,8 +2335,12 @@
         variants: checkedRows.map((r) => {
           const { exchangeRate, supplyMarginPercent, sellingMarginPercent } = getMarginInputs();
           const calc = computeMargin(r.price, exchangeRate, supplyMarginPercent, sellingMarginPercent, r.supplyPriceOverride, r.sellingPriceOverride);
+          const customFields = Object.fromEntries(
+            getRequiredFields().map((name) => [name, String(getRequiredValue(r, name)).trim()]).filter(([, value]) => value)
+          );
           return {
             colorRaw: r.label.trim(),
+            ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
             priceCny: r.price === '' || r.price === null || isNaN(r.price) ? null : r.price,
             sizeCm: {
               width: r.width === '' || r.width === null || isNaN(r.width) ? topWidth : r.width,
@@ -2313,6 +2402,15 @@
       categoryQuote = workDraft.categoryQuote;
       searchedKeyword = categoryQuote.keyword || '';
       showQuoteDone();
+      if (Array.isArray(categoryQuote.requiredFields)) {
+        renderOptionRows();
+      } else {
+        // 필수 항목을 읽기 전 버전에서 받아둔 견적서면 저장해둔 파일을 다시 열어 읽는다.
+        chrome.storage.local.get(QUOTE_KEY, (result) => {
+          const pending = result && result[QUOTE_KEY];
+          if (pending && pending.dataUrl && categoryQuote) void loadRequiredFields(pending.dataUrl);
+        });
+      }
     }
 
     // 사진 찾기는 사람이 누르지 않아도 되게, 창이 뜨자마자 자동으로 돌린다(지난 작업이 있으면

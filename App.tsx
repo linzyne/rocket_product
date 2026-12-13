@@ -55,7 +55,7 @@ import {
   findMissingRequiredCells,
   ensureRequiredCustomFields,
   getAutoCustomFieldValue,
-  computeMissingExposureAttributeLabels,
+  computeMissingRequiredLabels,
   normalizeHeader,
   getProductMaterialValue,
   RequiredFieldGap,
@@ -1760,15 +1760,14 @@ const App: React.FC = () => {
     reader.onloadend = async () => {
       if (!reader.result) return;
 
-      // 이번에 새로 등록하는 견적서의 노출속성 항목(색상/수량/높이 등)을 기본 항목
-      // (EXPOSURE_ATTRIBUTE_BASE_LABELS)과 비교해서, 기본 항목에는 없는 것만 추가 항목 이름에
-      // 자동으로 더해줍니다. 카테고리마다 노출속성 개수가 달라서, 사람이 매번 직접 등록하지
+      // 이번에 새로 등록하는 견적서의 6행에 "필수"로 적힌 항목 중 제안서 입력 항목에 없는 것만
+      // 추가 항목 이름에 자동으로 더해줍니다. 카테고리마다 달라서, 사람이 매번 직접 등록하지
       // 않아도 되게 합니다.
       let finalCustomFieldNames = customFieldNames;
       try {
         const template = getQuoteTemplates(quoteFixedValues)[0];
         if (template) {
-          const extraLabels = await computeMissingExposureAttributeLabels(
+          const extraLabels = await computeMissingRequiredLabels(
             reader.result as string,
             finalCustomFieldNames,
             template
@@ -1832,8 +1831,8 @@ const App: React.FC = () => {
     }));
   }, []);
 
-  // 이미 등록된 견적서 하나의 노출속성 항목을 기본 항목(EXPOSURE_ATTRIBUTE_BASE_LABELS)과 다시
-  // 비교해서, 기본 항목에는 없고 이 견적서에만 있는 항목을 추가 항목 이름에 채워 넣습니다. 새로
+  // 이미 등록된 견적서 하나의 필수 항목(6행)을 제안서 입력 항목과 다시
+  // 비교해서, 입력 항목에는 없는 것을 추가 항목 이름에 채워 넣습니다. 새로
   // 견적서를 등록할 때는 자동으로 비교되지만(handleAddQuoteTemplateRegistration), 이 기능이
   // 생기기 전에 등록해둔 견적서는 자동으로 다시 비교되지 않으므로, 사용자가 이 버튼으로 직접
   // 다시 비교해 누락된 항목을 채워 넣을 수 있게 합니다.
@@ -1844,13 +1843,13 @@ const App: React.FC = () => {
     try {
       const template = getQuoteTemplates(quoteFixedValues)[0];
       const existingNames = target.customFieldNames || [];
-      const extraLabels = await computeMissingExposureAttributeLabels(
+      const extraLabels = await computeMissingRequiredLabels(
         target.fileDataUrl,
         existingNames,
         template
       );
       if (extraLabels.length === 0) {
-        alert('기본 항목(색상, 수량)과 비교했을 때 새로 추가할 노출속성 항목이 없습니다.');
+        alert('제안서 입력 항목과 비교했을 때 새로 추가할 필수 항목이 없습니다.');
         return;
       }
       const nextRegistration = { ...target, customFieldNames: [...existingNames, ...extraLabels] };
@@ -1861,7 +1860,7 @@ const App: React.FC = () => {
       alert(`다음 항목을 추가했습니다: ${extraLabels.join(', ')}`);
     } catch (error) {
       console.error("Failed to resync exposure attribute columns against base labels", error);
-      alert(`노출속성 항목을 다시 비교하는 데 실패했습니다.\n오류: ${error instanceof Error ? error.message : String(error)}`);
+      alert(`필수 항목을 다시 비교하는 데 실패했습니다.\n오류: ${error instanceof Error ? error.message : String(error)}`);
     }
   }, [quoteTemplateRegistrations, quoteFixedValues, syncNewCustomFieldNamesToProducts]);
 
@@ -1877,14 +1876,14 @@ const App: React.FC = () => {
         reader.readAsDataURL(file);
       });
 
-      // 이 카테고리 견적서에만 있는 노출속성(색상/수량 외 높이 등)을 항목 이름으로 뽑아둬야
+      // 견적서 6행에 "필수"인데 제안서 입력 항목에 없는 것(높이, 출시 연도 등)을 항목 이름으로 뽑아둬야
       // 상품에 그 칸이 생기고, 값이 빠짐없이 채워진다.
       let customFieldNames: string[] = [];
       try {
         const template = getQuoteTemplates(quoteFixedValues)[0];
-        if (template) customFieldNames = await computeMissingExposureAttributeLabels(fileDataUrl, [], template);
+        if (template) customFieldNames = await computeMissingRequiredLabels(fileDataUrl, [], template);
       } catch (error) {
-        console.error('노출속성 항목 비교 실패:', error);
+        console.error('필수 항목 비교 실패:', error);
       }
 
       const registration: QuoteTemplateRegistration = {
@@ -1927,7 +1926,7 @@ const App: React.FC = () => {
                 quoteTemplateId: registration.id,
                 customFields: {
                   ...(p.customFields || {}),
-                  ...Object.fromEntries(customFieldNames.map(name => [name, (p.customFields || {})[name] || ''])),
+                  ...Object.fromEntries(customFieldNames.map(name => [name, (p.customFields || {})[name] || getAutoCustomFieldValue(name)])),
                 },
               }
             : p
@@ -2437,6 +2436,7 @@ const App: React.FC = () => {
       supplyPriceKrw?: number | null;
       sellingPriceKrw?: number | null;
       marginKrw?: number | null;
+      customFields?: Record<string, string>;
     }> =
       Array.isArray(payload.variants) && payload.variants.length > 0
         ? payload.variants
@@ -2528,6 +2528,8 @@ const App: React.FC = () => {
       } else if (optionValue) {
         next.customFields = { ...p.customFields, [optionFieldName]: optionValue };
       }
+      // 1688 창에서 옵션 오른쪽에 적은 견적서 필수 항목(높이 등).
+      if (variant.customFields) next.customFields = { ...next.customFields, ...variant.customFields };
       return next;
     }));
 

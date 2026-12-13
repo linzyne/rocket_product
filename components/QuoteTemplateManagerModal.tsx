@@ -311,9 +311,9 @@ const RegistrationListItem: React.FC<RegistrationListItemProps> = ({ registratio
           <button
             onClick={() => onResyncExposureAttributes(registration.id)}
             className="text-xs px-2 py-1 bg-slate-700 text-slate-300 border border-slate-600 rounded-md hover:bg-slate-600 hover:text-slate-100 transition-colors whitespace-nowrap"
-            title="이 견적서의 노출속성 항목을 기본 항목(색상, 수량)과 다시 비교해서, 기본 항목에는 없는 항목(예: 높이)을 '추가 항목 이름'에 채워 넣습니다."
+            title="이 견적서의 필수 항목(6행)을 제안서 입력 항목과 다시 비교해서, 입력 항목에는 없는 항목(예: 높이)을 '추가 항목 이름'에 채워 넣습니다."
           >
-            노출속성 다시 비교
+            필수 항목 다시 비교
           </button>
           <button
             onClick={() => onDelete(registration.id)}

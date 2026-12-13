@@ -125,11 +125,8 @@
     return `xl/${rel.getAttribute('Target').replace(/^\.?\//, '')}`;
   };
 
-  /**
-   * 견적서 파일(dataURL)에서 카테고리 드롭다운 값들을 읽어 돌려줍니다.
-   * 읽지 못하면 빈 배열 — 그때는 앱에서 고르게 됩니다.
-   */
-  window.__rocketReadCategoryOptions = async (dataUrl) => {
+  // 견적서를 열어 상품 데이터가 들어가는 두 번째 시트까지 읽어둡니다.
+  const openQuote = async (dataUrl) => {
     let zip = openZip(dataUrlToArrayBuffer(dataUrl));
 
     // 카테고리를 여러 개 고르면 엑셀이 zip으로 묶여 옵니다. 그 안의 엑셀을 꺼내 씁니다.
@@ -159,6 +156,71 @@
     const sheetPath = sheetPathOf(wbDoc, relsDoc, targetSheetEl);
     if (!sheetPath) throw new Error('시트 경로를 찾지 못했습니다.');
     const sheetDoc = parseXml(await readEntryText(zip, sheetPath));
+    return { zip, wbDoc, relsDoc, sheetDoc, resolveCellText };
+  };
+
+  // 앱의 제안서 입력 항목이나 고정값으로 이미 채워지는 견적서 항목(앱 data/quoteTemplates.ts의
+  // mapping과 같은 목록). "사이즈"는 사람이 적는 칸이 없어서 일부러 뺐습니다.
+  const COVERED_HEADERS = new Set([
+    '카테고리', '상품명', '상품 바코드', '모델명', '검색태그', '브랜드', '색상', '수량',
+    '대표이미지 파일명', '상세이미지 파일명', '이미지 대체 텍스트', '공급가', '쿠팡 판매가', '과세여부',
+    '제조사', '거래타입', '수입여부', '박스 내 SKU 수량', '유통기간 *식품의 경우 소비기간 (일수기재)',
+    '취급주의 사유', '한 개 단품 포장 무게', '한 개 단품 포장 사이즈',
+    '전기용품 및 생활용품, 어린이 (KC) 인증 마크 타입', '전기용품 및 생활용품, 어린이 (KC) 인증번호',
+    '방송통신 기자재 (EMC) 인증 번호', '안전기준적합확인 신고번호',
+    '제품 필수 표시사항 (라벨 또는 도안 이미지)',
+  ].map(normalizeHeader));
+
+  const colIndexOf = (letters) => Array.from(letters).reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+
+  /**
+   * 견적서 6행에 "필수"라고 적힌 열의 5행 항목 이름 중, 제안서 입력 항목에 없는 것만 돌려줍니다
+   * (예: 봉제인형의 "높이"). 4행의 "상품 법적 정보" 묶음은 앱이 자동으로 채우므로 뺍니다.
+   */
+  window.__rocketReadRequiredFields = async (dataUrl) => {
+    const { sheetDoc, resolveCellText } = await openQuote(dataUrl);
+    const rowCells = new Map();
+    for (const rowEl of Array.from(sheetDoc.getElementsByTagName('row'))) {
+      const rowNumber = parseInt(rowEl.getAttribute('r'), 10);
+      if (rowNumber > 6) break;
+      rowCells.set(rowNumber, cellMapOf(rowEl));
+    }
+    const groupCells = rowCells.get(4) || new Map();
+    const headerCells = rowCells.get(5);
+    const requiredCells = rowCells.get(6);
+    if (!headerCells || !requiredCells) return [];
+
+    let legalFrom = 0;
+    let legalTo = 0;
+    for (const [letter, cellEl] of groupCells.entries()) {
+      if (!resolveCellText(cellEl).includes('상품 법적 정보')) continue;
+      legalFrom = colIndexOf(letter);
+      legalTo = legalFrom;
+      const merge = Array.from(sheetDoc.getElementsByTagName('mergeCell'))
+        .map((el) => String(el.getAttribute('ref') || '').split(':'))
+        .find(([start]) => start === `${letter}4`);
+      if (merge && merge[1]) legalTo = colIndexOf(colLetterOf(merge[1]));
+      break;
+    }
+
+    const labels = new Map();
+    for (const [letter, cellEl] of requiredCells.entries()) {
+      if (resolveCellText(cellEl).trim() !== '필수') continue;
+      const col = colIndexOf(letter);
+      if (legalFrom && col >= legalFrom && col <= legalTo) continue;
+      const label = resolveCellText(headerCells.get(letter)).trim();
+      const key = normalizeHeader(label);
+      if (key && !COVERED_HEADERS.has(key) && !labels.has(key)) labels.set(key, label);
+    }
+    return Array.from(labels.values());
+  };
+
+  /**
+   * 견적서 파일(dataURL)에서 카테고리 드롭다운 값들을 읽어 돌려줍니다.
+   * 읽지 못하면 빈 배열 — 그때는 앱에서 고르게 됩니다.
+   */
+  window.__rocketReadCategoryOptions = async (dataUrl) => {
+    const { zip, wbDoc, relsDoc, sheetDoc, resolveCellText } = await openQuote(dataUrl);
 
     // "카테고리" 헤더가 있는 칸을 찾습니다. 헤더가 몇 번째 줄인지는 양식마다 달라서 훑어 찾습니다.
     let categoryLetter = '';

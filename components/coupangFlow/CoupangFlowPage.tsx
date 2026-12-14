@@ -22,7 +22,7 @@ import { subscribeMarks, setMark } from '../coupangOrder/data/poMarkStore';
 import { useLineHanjung } from '../coupangOrder/data/useLineHanjung';
 import { addShipOut, markShipOuts, splitShipOut, splitShipOutBoxes, updateShipOutLine, mergeShipOuts, restoreOrders, readShipOuts, renameShipOutOrder } from '../coupangOrder/data/shipOutStore';
 import type { ShipOutLine } from '../coupangOrder/data/shipOutStore';
-import { linesAt, isLinesReady, subscribeLines } from '../coupangOrder/data/lineStore';
+import { allLines, linesAt, isLinesReady, subscribeLines } from '../coupangOrder/data/lineStore';
 import { isShipOutsReady } from '../coupangOrder/data/shipOutStore';
 import { useShipDeadline, deadlineText } from '../coupangOrder/data/useShipDeadline';
 import { boxLabel, buildDisplayRows, expandBoxSplit, totalBoxCount, parseBoxNo, isBoxSplit, parseBoxSplit, joinBoxSplit } from '../coupangOrder/utils/dataProcessor';
@@ -34,8 +34,9 @@ import { normalizeDateValue } from '../coupangOrder/utils/dateUtils';
 import { HanjungQueueItem, subscribeHanjungQueue, makePlaceLookup } from '../coupangOrder/data/hanjungQueueStore';
 import { subscribePoForms, readDraft, setDraftLine, SHORT_REASONS, DEFAULT_REASON } from '../coupangOrder/data/poFormStore';
 import { startConfirmUpload, subscribeConfirmJob, clearConfirmJob, ConfirmJob } from '../coupangOrder/data/poConfirmRunner';
-import { subscribeDateRequests, markDateRequested, applyCurrent, DateReq, rememberRequested, requestedOf } from '../coupangOrder/data/poDateStore';
+import { subscribeDateRequests, markDateRequested, markDateDone, applyCurrent, DateReq, rememberRequested } from '../coupangOrder/data/poDateStore';
 import { retargetBatches, saveShipmentBatch, allBoxes, patchShipmentBatch } from '../../data/shipmentStore';
+import { normalizeCenter } from '../coupangOrder/utils/centerName';
 import { useIsMobile } from '../../utils/useIsMobile';
 import ManualLotteReserve from './ManualLotteReserve';
 
@@ -113,6 +114,11 @@ interface FlowOrder {
   batch?: ShipmentBatch; // 그 출고 건의 쉽먼트 기록
   confirmed: boolean;
 }
+
+// 서허 발주서 목록에서 읽어 온 값(확장 po.js의 toInfo).
+interface HubInfo { center: string; date: string; status: string; statusText: string; regType: string; qty: number; received: number; name: string; skus: number }
+// 맞춰보기 한 번의 결과. asked = 물어본 앱 발주서, checked = 그중 서허에 있는 것, listed = 서허 목록(지난 7일~앞으로 90일)
+interface HubCheck { at: number; asked: string[]; checked: Record<string, HubInfo>; listed: Record<string, HubInfo> }
 
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 const dayText = (ymd: string) => {
@@ -274,6 +280,11 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
   useEffect(() => subscribeDateRequests(setDateReqs), []);
   // 적용: 확장이 서허 발주서 목록에서 지금 입고예정일·센터를 읽어 오면 앱에 적는다.
   const checkingRef = React.useRef<string[] | null>(null);
+  // 서허와 맞춰보기: 버튼으로 시작했으면 'compare'(결과 창), 고른 발주서 "적용"이면 'apply'(바로 바꿈).
+  const hubModeRef = React.useRef<'compare' | 'apply'>('compare');
+  const [hub, setHub] = useState<HubCheck | null>(null);
+  const [hubOpen, setHubOpen] = useState(false);
+  const onHubRef = React.useRef<(h: HubCheck) => void>(() => {});
   const dateAck = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     const onMsg = (event: MessageEvent) => {
@@ -300,17 +311,8 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
         if (d.step === 'error' || d.step === 'empty') { checkingRef.current = null; setDateNote({ tone: 'error', text: `서허에서 읽지 못했어요: ${d.status || ''}` }); return; }
         if (d.step === 'checked' && d.checked) {
           checkingRef.current = null;
-          applyCurrent(nos, d.checked).then(res => {
-            // 센터·날짜가 바뀐 출고 건은 쉽먼트 기록(박스·운송장)도 같이 옮긴다.
-            const bundled = afterApply(res.moved);
-            const parts = [
-              res.changed.length ? `✅ ${res.changed.length}건 바꿨어요: ${res.changed.map(c => `${c.no} → ${c.to}`).join(', ')}` : '',
-              res.same.length ? `아직 그대로(승인 전?) ${res.same.length}건: ${res.same.join(', ')}` : '',
-              res.missing.length ? `서허 목록에서 못 찾음 ${res.missing.length}건: ${res.missing.join(', ')}` : '',
-            ].filter(Boolean);
-            setDateNote({ tone: res.changed.length && !res.same.length && !res.missing.length ? 'ok' : res.changed.length ? 'info' : 'error', text: [...parts, bundled].filter(Boolean).join(' · ') });
-            setPicked(new Set());
-          }).catch(err => setDateNote({ tone: 'error', text: `적용하지 못했어요: ${err instanceof Error ? err.message : String(err)}` }));
+          if (!d.listed) { setDateNote({ tone: 'error', text: '"로켓 서허 연동" 확장이 예전 버전이에요. chrome://extensions 에서 새로고침(↻)하고 이 화면도 새로고침해 주세요.' }); return; }
+          onHubRef.current({ at: Date.now(), asked: nos, checked: d.checked, listed: d.listed });
           return;
         }
         if (d.status) setDateNote({ tone: 'info', text: `서허 목록 확인 중 · ${d.status}` });
@@ -372,37 +374,27 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
       text: '확장 프로그램이 대답하지 않아요. chrome://extensions 에서 "로켓 서허 연동"을 새로고침(↻)하고 이 화면도 새로고침해 주세요.',
     }), 5000);
   };
-  // 적용: 서허에서 승인을 확인한 뒤 누른다. 확장이 서허 발주서 목록에서 그 발주서들의 지금 입고예정일·센터를 읽어 온다.
-  const applyDate = () => {
-    const picks: string[] = Array.from(picked);
-    if (!picks.length) return;
-    // 서허 요청 등록 때 기억한 변경 센터·날짜가 있으면 그 값으로 바로 바꾼다(승인을 확인한 뒤 누르는 버튼이므로).
-    const known = picks.filter(no => requestedOf(no));
-    if (known.length) {
-      const values = Object.fromEntries(known.map(no => [no, requestedOf(no)!]));
-      const list = known.map(no => `· ${no} → ${values[no].date || '날짜 그대로'} ${values[no].center || '센터 그대로'}`);
-      if (!window.confirm(`서허 요청 때 적은 값으로 바꿀까요?(승인을 확인했을 때만)\n\n${list.join('\n')}`)) return;
-      applyCurrent(known, values).then(res => {
-        const bundled = afterApply(res.moved);
-        const rest = picks.filter(no => !known.includes(no));
-        setDateNote({
-          tone: rest.length ? 'info' : 'ok',
-          text: `✅ ${res.changed.length}건 바꿨어요.` + (res.same.length ? ` 이미 같은 값 ${res.same.length}건.` : '') + (rest.length ? ` 요청 내용을 모르는 발주서 ${rest.length}건(${rest.join(', ')})은 서허 요청 등록 때 확장이 기억하지 못했어요.` : '') + (bundled ? ` ${bundled}` : ''),
-        });
-        setPicked(new Set());
-      }).catch(err => setDateNote({ tone: 'error', text: `적용하지 못했어요: ${err instanceof Error ? err.message : String(err)}` }));
-      return;
-    }
-    const nos = picks;
+  // 확장에 이 발주서들의 지금 센터·입고예정일을 서허에서 읽어 달라고 한다. 결과는 onHubRef로 온다.
+  const askHub = (nos: string[], mode: 'compare' | 'apply') => {
+    if (checkingRef.current) { setDateNote({ tone: 'info', text: '서허에서 읽는 중이에요. 잠시만 기다려 주세요.' }); return; }
     checkingRef.current = nos;
-    setDateNote({ tone: 'info', text: `서허 발주서 목록에서 ${nos.length}건의 입고예정일·센터 확인 중…` });
+    hubModeRef.current = mode;
+    setDateNote({ tone: 'info', text: `서허에서 발주서 ${nos.length}건의 센터·입고예정일 확인 중…` });
     window.postMessage({ source: 'rocket-app-hub', type: 'PO_COLLECT', purpose: 'check', orderNos: nos, lastOrderNo: '' }, window.location.origin);
     if (dateAck.current) clearTimeout(dateAck.current);
     dateAck.current = setTimeout(() => {
       checkingRef.current = null;
       setDateNote({ tone: 'error', text: '확장 프로그램이 대답하지 않아요. chrome://extensions 에서 "로켓 서허 연동"을 새로고침(↻)하고 이 화면도 새로고침해 주세요.' });
     }, 5000);
+    // 로그인이 안 되는 등으로 끝나지 않으면 풀어 준다.
+    setTimeout(() => {
+      if (checkingRef.current !== nos) return;
+      checkingRef.current = null;
+      setDateNote({ tone: 'error', text: '서허 확인이 끝나지 않았어요. 서허에 로그인돼 있는지 보고 다시 눌러 주세요.' });
+    }, 3 * 60 * 1000);
   };
+  // 적용: 고른 발주서를 서허에 지금 적힌 값으로 바꾼다(요청한 값이 아니라 실제로 승인된 값).
+  const applyDate = () => { if (picked.size) askHub(Array.from(picked), 'apply'); };
   // 새 주문 수집 결과(새 주문 수집 단추 아래에 보여준다).
   const [collectNote, setCollectNote] = useState('');
   const handleOrderFile = async (file: File) => {
@@ -625,6 +617,117 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
   // 이 발주서가 든 박스의 송장번호들. 출고 건에 쉽먼트 기록 번호가 안 붙어 있어도, 찾은 쉽먼트 기록의 박스에서 읽는다.
   const waybillsOf = (o: FlowOrder) => (o.batch ? Array.from(new Set(allBoxes(o.batch)
     .filter(b => b.lines.some(l => String(l.발주번호 || '').trim() === o.no)).map(b => (b.waybill || '').trim()).filter(Boolean))) : []).sort();
+
+  // ── 서허와 맞춰보기 ──
+  // 앱 발주서가 서허와 다른지: 카드에 보이는 값과 발주서 줄에 적힌 값을 다 본다(둘이 어긋난 것도 잡게).
+  const differs = (o: FlowOrder, h: HubInfo) => {
+    const center = normalizeCenter(h.center);
+    const bad = (c: string, d: string) => (!!center && normalizeCenter(c) !== center) || (!!h.date && dateKeyYMD(d) !== h.date);
+    return bad(o.center, o.date) || allLines().some(l => l.발주번호 === o.no && l.place !== 'trash' && bad(l.물류센터, l.입고예정일));
+  };
+  // 서허 값으로 바꾼다. 한 출고 건에 묶인 발주서끼리 값이 달라지면 먼저 떼어 낸다
+  // (안 떼면 카드에는 묶음의 예전 센터가 그대로 보인다).
+  const applyHub = async (nos: string[], h: HubCheck): Promise<{ changed: number; text: string }> => {
+    const values: Record<string, { center: string; date: string }> = {};
+    nos.forEach(no => { const v = h.checked[no]; if (v) values[no] = { center: normalizeCenter(v.center), date: v.date }; });
+    const blocked: string[] = [];
+    const items = new Map<string, FlowOrder[]>();
+    orders.forEach(o => { if (o.item) items.set(o.item.id, [...(items.get(o.item.id) || []), o]); });
+    items.forEach((mates, id) => {
+      const groups = new Map<string, FlowOrder[]>();
+      mates.forEach(o => {
+        const v = values[o.no];
+        const k = v ? `${v.center || o.center}|${v.date || o.date}` : `${normalizeCenter(o.center)}|${o.date}`;
+        groups.set(k, [...(groups.get(k) || []), o]);
+      });
+      if (groups.size < 2) return;
+      const cur = `${normalizeCenter(mates[0].center)}|${mates[0].date}`;
+      const keep = groups.has(cur) ? cur : Array.from(groups.keys())[0];
+      groups.forEach((list, k) => {
+        if (k === keep) return;
+        // 택배예약한 박스를 남는 발주서와 같이 쓰면 떼지 못한다.
+        const mine = list.flatMap(waybillsOf);
+        if (mates.some(x => !list.includes(x) && waybillsOf(x).some(w => mine.includes(w)))) {
+          list.forEach(o => { delete values[o.no]; blocked.push(o.no); });
+          return;
+        }
+        splitShipOut(id, list.map(o => o.no));
+      });
+    });
+    const go = nos.filter(no => values[no]);
+    const res = await applyCurrent(go, values);
+    const bundled = afterApply(res.moved);
+    return {
+      changed: res.changed.length,
+      text: [
+        res.changed.length ? `✅ ${res.changed.length}건을 서허 값으로 바꿨어요: ${res.changed.map(c => `${c.no} → ${c.to}`).join(', ')}` : '',
+        blocked.length ? `⚠️ 택배예약한 박스를 다른 발주서와 같이 써서 못 바꾼 발주서: ${blocked.join(', ')}` : '',
+        bundled,
+      ].filter(Boolean).join(' · '),
+    };
+  };
+  // 요청한 값이 서허에 이미 반영됐고 앱도 같은 값이면 "요청 중" 표시를 "변경완료"로 바꾼다.
+  const settleRequests = (h: HubCheck) => {
+    markDateDone(orders.filter(o => {
+      const req = dateReqs[o.no];
+      const v = h.checked[o.no];
+      if (!v || !req?.want || req.doneAt || req.dismissedAt || differs(o, v)) return false;
+      return (!req.want.center || req.want.center === normalizeCenter(v.center)) && (!req.want.date || req.want.date === v.date);
+    }).map(o => ({ no: o.no, from: `${o.date} ${o.center}`, to: `${o.date} ${o.center}` })));
+  };
+  onHubRef.current = h => {
+    settleRequests(h);
+    if (hubModeRef.current === 'compare') {
+      setHub(h);
+      setHubOpen(true);
+      setDateNote(null);
+      return;
+    }
+    const missing = h.asked.filter(no => !h.checked[no]);
+    const same = orders.filter(o => h.checked[o.no] && h.asked.includes(o.no) && !differs(o, h.checked[o.no])).map(o => o.no);
+    applyHub(h.asked.filter(no => h.checked[no] && !same.includes(no)), h).then(({ changed, text }) => {
+      setDateNote({
+        tone: missing.length ? 'error' : changed && !same.length ? 'ok' : 'info',
+        text: [
+          text,
+          same.length ? `서허와 이미 같음 ${same.length}건(변경 요청했다면 아직 승인 전): ${same.join(', ')}` : '',
+          missing.length ? `서허에 없는 발주서 ${missing.length}건: ${missing.join(', ')}` : '',
+        ].filter(Boolean).join(' · '),
+      });
+      setPicked(new Set());
+    }).catch(err => setDateNote({ tone: 'error', text: `적용하지 못했어요: ${err instanceof Error ? err.message : String(err)}` }));
+  };
+  // 발송완료 전 카드 전부를 서허와 견준다.
+  const compareHub = () => {
+    const nos = orders.filter(o => o.stage !== 5).map(o => o.no).filter(no => /^\d+$/.test(no));
+    askHub(nos, 'compare');
+  };
+  // 결과는 지금 카드로 다시 센다(맞추면 목록에서 바로 빠진다).
+  const hubResult = hub && (() => {
+    const asked = new Set(hub.asked);
+    const live = orders.filter(o => o.stage !== 5 && asked.has(o.no));
+    const diff = live.filter(o => hub.checked[o.no] && differs(o, hub.checked[o.no]));
+    const waiting = live.filter(o => {
+      const req = dateReqs[o.no];
+      return !!hub.checked[o.no] && !diff.includes(o) && !!req && !req.doneAt && !req.dismissedAt;
+    });
+    const known = new Set([...allLines().filter(l => l.place !== 'trash').map(l => l.발주번호), ...shipOuts.flatMap(it => it.lines.map(l => String(l.발주번호 || '').trim()))]);
+    return {
+      total: live.length,
+      easy: diff.filter(o => !reservedOrder(o)),
+      reserved: diff.filter(reservedOrder),
+      waiting,
+      appOnly: live.filter(o => !hub.checked[o.no]),
+      // 아직 입고 전인데(확인요청·수정·확정) 앱에 없는 발주서
+      hubOnly: (Object.entries(hub.listed) as [string, HubInfo][]).filter(([no, v]) => !known.has(no) && ['RP', 'MP', 'PA'].includes(v.status) && !v.received),
+    };
+  })();
+  const fixFromHub = (list: FlowOrder[]) => {
+    if (!hub || !list.length) return;
+    applyHub(list.map(o => o.no), hub)
+      .then(({ changed, text }) => setDateNote({ tone: changed === list.length ? 'ok' : 'info', text: text || '바꾼 게 없어요.' }))
+      .catch(err => setDateNote({ tone: 'error', text: `바꾸지 못했어요: ${err instanceof Error ? err.message : String(err)}` }));
+  };
 
   // 상자마다 다음에 할 일 버튼.
   const action = (o: FlowOrder) => {
@@ -1716,7 +1819,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
           {/* 날짜 변경·적용·묶기·해제는 쉽먼트 칸 발주서만 골랐을 때 */}
           {dateOk && <button onClick={changeDate} style={pill('ghost')} title="서허 입고일 변경 요청 화면에 고른 발주서를 넣어 둬요">{calendar}날짜 변경</button>}
           {dateOk && <button onClick={editDateCenter} style={pill('ghost')} title="고른 발주서의 입고예정일·센터를 직접 적어 바꿔요">✏️ 날짜·센터</button>}
-          {dateOk && <button onClick={applyDate} style={pill('ghost')} title="서허에서 승인된 걸 확인한 뒤 누르세요. 서허 발주서 목록의 지금 입고예정일·센터를 읽어 앱에 적어요">{check}적용</button>}
+          {dateOk && <button onClick={applyDate} style={pill('ghost')} title="서허에 지금 적힌 입고예정일·센터를 읽어 앱에 적어요. 아직 승인 전이면 바꾸지 않아요">{check}적용</button>}
           {pickedUnbundle.length === picked.size && picked.size >= 2 && <button onClick={bundleShip} style={pill('ghost')} title="고른 발주서들을 한 건으로 묶어요(센터·입고예정일이 같아야 해요)">🔗 묶기</button>}
           {pickedUnbundle.length === picked.size && pickedBundled && <button onClick={unbundleShip} style={pill('ghost')} title="묶은 발주서를 풀어 발주서마다 따로 둬요">✂ 해제</button>}
           {divider}
@@ -1829,6 +1932,75 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
       📥 새 발주서{newCount ? ` ${newCount}건` : ''}
     </button>
   );
+  const hubButton = (
+    <button
+      onClick={compareHub}
+      title="발주 카드의 센터·입고예정일이 지금 서허 발주리스트와 같은지 한꺼번에 확인해요"
+      style={{ padding: '6px 12px', fontSize: 13, fontWeight: 700, borderRadius: 8, cursor: 'pointer', whiteSpace: 'nowrap', border: '1.5px solid #cbd5e1', background: '#fff', color: '#334155' }}
+    >
+      🔍 서허와 맞춰보기
+    </button>
+  );
+  // 맞춰보기 결과 창: 다른 것만 보여준다.
+  const hubWindow = hubOpen && hub && hubResult && (() => {
+    const { total, easy, reserved, waiting, appOnly, hubOnly } = hubResult;
+    const at = new Date(hub.at);
+    const clean = !easy.length && !reserved.length && !waiting.length && !appOnly.length && !hubOnly.length;
+    const small: React.CSSProperties = { padding: '4px 10px', fontSize: 12, fontWeight: 700, borderRadius: 7, cursor: 'pointer', whiteSpace: 'nowrap', border: '1px solid #cbd5e1', background: '#fff', color: '#334155' };
+    const section = (title: string, hint: string, color: string, rows: React.ReactNode[], extra?: React.ReactNode) => rows.length > 0 && (
+      <div style={{ background: '#fff', border: '1px solid #eee', borderLeft: `4px solid ${color}`, borderRadius: 10, padding: '10px 12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <b style={{ fontSize: 14, color }}>{title} {rows.length}건</b>
+          {extra && <span style={{ marginLeft: 'auto' }}>{extra}</span>}
+        </div>
+        <div style={{ fontSize: 12, color: '#888', margin: '2px 0 6px' }}>{hint}</div>
+        {rows}
+      </div>
+    );
+    const line = (no: string, body: React.ReactNode, name: string, btn?: React.ReactNode) => (
+      <div key={no} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderTop: '1px solid #f3f3f3' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 13 }}><b>{no}</b> {body}</div>
+          <div style={{ fontSize: 11.5, color: '#999', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{name}</div>
+        </div>
+        {btn}
+      </div>
+    );
+    const nameOf = (o: FlowOrder) => `${STAGES[o.stage]} · ${o.lines[0]?.상품이름 || ''}${o.lines.length > 1 ? ` 외 ${o.lines.length - 1}` : ''}`;
+    const change = (o: FlowOrder) => {
+      const h = hub.checked[o.no];
+      return <>앱 {dayText(o.date)} {o.center} → <b style={{ color: BLUE }}>서허 {dayText(h.date)} {normalizeCenter(h.center)}</b></>;
+    };
+    return (
+      <div onClick={() => setHubOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 40, background: 'rgba(15,23,42,0.35)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '4vh 16px' }}>
+        <div onClick={e => e.stopPropagation()} style={{ width: 'min(560px, 100%)', maxHeight: '92vh', display: 'flex', flexDirection: 'column', background: '#fff', borderRadius: 14, boxShadow: '0 20px 50px rgba(0,0,0,0.25)', overflow: 'hidden' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px', borderBottom: '1px solid #f0f0f0' }}>
+            <b style={{ fontSize: 16 }}>🔍 서허와 맞춰보기</b>
+            <span style={{ fontSize: 12, color: '#888' }}>카드 {total}건 · {at.getHours()}:{String(at.getMinutes()).padStart(2, '0')} 확인</span>
+            <button onClick={compareHub} style={{ ...small, marginLeft: 'auto' }}>다시 확인</button>
+            <button onClick={() => setHubOpen(false)} style={{ border: 'none', background: 'transparent', fontSize: 20, color: '#999', cursor: 'pointer', lineHeight: 1 }}>×</button>
+          </div>
+          <div style={{ overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 10, background: '#fafaf9' }}>
+            {clean
+              ? <div style={{ padding: '30px 0', textAlign: 'center', fontSize: 15, fontWeight: 800, color: GREEN }}>✓ 카드 {total}건 모두 서허와 같아요</div>
+              : <div style={{ fontSize: 13, color: '#555' }}>✓ 같음 {total - easy.length - reserved.length - waiting.length - appOnly.length}건</div>}
+            {section('센터·날짜가 달라요', '서허 값으로 맞추면 카드가 바뀌어요.', RED, easy.map(o => line(o.no, change(o), nameOf(o))),
+              <button onClick={() => fixFromHub(easy)} style={{ ...small, border: 'none', background: BLUE, color: '#fff' }}>서허 값으로 맞추기</button>)}
+            {section('택배예약·쉽먼트 등록한 건인데 달라요', '예전 센터로 예약·등록했을 수 있어요. 송장과 서허 쉽먼트를 확인한 뒤 맞추세요.', ORANGE, reserved.map(o => line(o.no, change(o), nameOf(o),
+              <button style={small} onClick={() => { if (window.confirm(`${o.no}은(는) 이미 택배예약·쉽먼트 등록을 했어요.\n앱의 센터·날짜만 서허 값으로 바뀌고, 예약한 송장과 등록한 쉽먼트는 그대로예요. 맞출까요?`)) fixFromHub([o]); }}>맞추기</button>)))}
+            {section('변경 승인 대기', '변경을 요청했는데 서허는 아직 예전 값이에요.', '#7c3aed', waiting.map(o => {
+              const w = dateReqs[o.no]?.want;
+              return line(o.no, <>지금 {dayText(o.date)} {o.center}{w ? <> → 요청 {w.date ? dayText(w.date) : ''} {w.center}</> : null}</>, nameOf(o));
+            }))}
+            {section('앱에만 있어요', '서허에 없는 발주번호예요. 취소됐거나 다른 번호로 다시 나왔을 수 있어요. 자동으로 지우지 않아요.', '#6b7280', appOnly.map(o => line(o.no, <>{dayText(o.date)} {o.center}</>, nameOf(o))))}
+            {section('서허에만 있어요', '앱에 없는 발주서예요. "새 주문 수집"으로 받아 오세요(안 나오면 "마지막 받은 발주번호"를 이 번호보다 앞 번호로 고치고 받으세요).', BLUE, hubOnly.map(([no, v]) => line(no,
+              <>{dayText(v.date)} {normalizeCenter(v.center)} · {v.statusText}{/REISSUE/.test(v.regType) ? <b style={{ color: ORANGE }}> · 다시 나온 발주서</b> : null}</>,
+              `${v.name}${v.skus > 1 ? ` 외 ${v.skus - 1}` : ''} · ${v.qty}개`)))}
+          </div>
+        </div>
+      </div>
+    );
+  })();
   // 새 발주서 창: 서허에서 새 주문을 받아 오고, 상품마다 확정수량을 고친 뒤 발주확정을 올린다.
   // 올리면 발주서가 발주확정 칸으로 넘어가서 이 창에서 빠진다.
   const newWindow = newOpen && (
@@ -1961,6 +2133,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
             <h1 style={{ fontSize: 17, fontWeight: 800, margin: 0 }}>발주 단계별</h1>
             <span style={{ fontSize: 12, color: '#888' }}>발주서마다 지금 단계와 다음 할 일</span>
             {newButton}
+            {hubButton}
             {search}
           </div>
           <div style={{ maxWidth: 860, padding: '0 clamp(12px, 3vw, 20px) 8px', display: 'flex', gap: 4, flexWrap: 'nowrap', overflowX: 'auto' }}>
@@ -1985,6 +2158,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
         </main>
         {layer}
         {newWindow}
+        {hubWindow}
         {assignWindow}
         {waybillBatch && <ShipmentWaybillModal batch={waybillBatch} onClose={() => setWaybillBatch(null)} />}
         {splitModal}
@@ -2041,6 +2215,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
           <h1 style={{ fontSize: 17, fontWeight: 800, margin: 0 }}>발주 진행</h1>
           <span style={{ fontSize: 12, color: '#888' }}>발주서가 지금 있는 상자 = 지금 단계</span>
           {newButton}
+          {hubButton}
           {search}
           {kakaoButtons}
           <button onClick={() => setManualLotte(v => !v)} style={{
@@ -2340,6 +2515,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
 
       {layer}
       {newWindow}
+      {hubWindow}
       {assignWindow}
       {waybillBatch && <ShipmentWaybillModal batch={waybillBatch} onClose={() => setWaybillBatch(null)} />}
       {splitModal}

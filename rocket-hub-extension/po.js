@@ -334,13 +334,7 @@
     return Array.from(document.querySelectorAll('table input[type="checkbox"]')).find(visible) || null;
   };
 
-  // ---- 지금 입고예정일·물류센터 읽기(날짜 변경 승인 확인용) ----
-  // 표 머리 글자로 칸을 찾는다(발주번호 · 물류센터 · 입고예정일). 표가 아니면(div 격자) role 속성으로 찾는다.
-  const DATE_RE = /(\d{4})[-./]?\s*(\d{1,2})[-./]?\s*(\d{1,2})/;
-  const normDate = (v) => {
-    const m = DATE_RE.exec(String(v || ''));
-    return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
-  };
+  // 화면 표 읽기. 표가 아니면(div 격자) role 속성으로 찾는다.
   const readGrid = () => {
     const tables = [];
     document.querySelectorAll('table').forEach((t) => {
@@ -358,23 +352,67 @@
     }
     return tables;
   };
-  const readCurrent = (nos) => {
-    const out = {};
-    for (const { heads, rows } of readGrid()) {
-      const iNo = heads.findIndex((h) => /발주\s*(서)?\s*번호/.test(h));
-      const iCenter = heads.findIndex((h) => /물류\s*센터|^FC|입고\s*센터/.test(h));
-      const iDate = heads.findIndex((h) => /입고\s*예정\s*일/.test(h));
-      if (iNo < 0 || iCenter < 0 || iDate < 0) continue;
-      // 머리 칸 수와 줄 칸 수가 다르면(체크칸 등) 끝에서부터 맞춘다.
-      for (const cells of rows) {
-        const shift = cells.length - heads.length;
-        const at = (i) => cells[i + shift] !== undefined ? cells[i + shift] : cells[i];
-        const no = (String(at(iNo)).match(/\d{8,12}/) || [])[0];
-        if (!no || !nos.includes(no)) continue;
-        out[no] = { center: String(at(iCenter)).trim(), date: normDate(at(iDate)) };
-      }
+  // ---- 앱 발주서와 맞춰보기 ----
+  // 표(보이는 줄만 있음)가 아니라, 이 화면이 목록을 받는 것과 같은 주소에서 바로 읽는다.
+  // 발주번호로 찾으면 기간과 상관없이 나오므로, 안 나오면 서허에 정말 없는 것이다.
+  const LIST_PATH = '/po-web/app/purchase-order/list';
+  const fetchListPage = async (fields, page) => {
+    const q = new URLSearchParams({
+      page: String(page), searchDateType: 'WAREHOUSING_PLAN_DATE', searchStartDate: '', searchEndDate: '', centerCode: '',
+      purchaseOrderIdArray: '', vendorPaymentInfoSeq: '', purchaseOrderStatus: '', purchaseOrderType: '', skuIdArray: '', crossdock: '', transportType: '',
+      ...fields,
+    });
+    const res = await fetch(`${location.origin}${LIST_PATH}?${q}`, { credentials: 'include' });
+    const json = await res.json().catch(() => null);
+    const body = json && json.success && json.body;
+    if (!res.ok || !body || !Array.isArray(body.body) || typeof body.totalRecordSize !== 'number') {
+      throw new Error(`서허 발주서 목록을 읽지 못했어요(${res.status}). 서허에 로그인돼 있는지 확인해 주세요.`);
     }
-    return out;
+    return body;
+  };
+  // 모든 쪽을 읽고, 서허가 말한 전체 건수와 같은지 본다(일부만 읽고 "일치"라고 하지 않게).
+  const fetchListAll = async (fields) => {
+    const rows = new Map();
+    let total = 0;
+    for (let page = 1, last = 1; page <= last; page++) {
+      const body = await fetchListPage(fields, page);
+      last = body.lastPageNumber || 1;
+      total = body.totalRecordSize;
+      body.body.forEach((r) => rows.set(String(r.purchaseOrderSeq), r));
+    }
+    if (rows.size !== total) throw new Error(`서허 목록을 다 읽지 못했어요(${total}건 중 ${rows.size}건). 다시 눌러 주세요.`);
+    return Array.from(rows.values());
+  };
+  // 입고예정일은 "2026-12-14T15:00:00Z"(= 한국 12/15 0시)로 온다.
+  const kstDate = (v) => {
+    const t = Date.parse(v);
+    return Number.isFinite(t) ? new Date(t + 9 * 3600 * 1000).toISOString().slice(0, 10) : '';
+  };
+  const toInfo = (r) => ({
+    center: clean(r.centerName),
+    date: kstDate(r.expectedDeliveryDate),
+    status: r.purchaseOrderStatus || '',
+    statusText: r.purchaseOrderStatusDescription || '',
+    regType: r.regType || '',
+    qty: Number(r.sumOfVendorConfirmedQty) || 0,
+    received: Number(r.sumOfReceivingQty) || 0,
+    name: clean(r.firstSkuName),
+    skus: Number(r.skuCount) || 0,
+  });
+  const runCheck = async (pending) => {
+    const nos = Array.from(new Set((pending.orderNos || []).map(String))).filter((n) => /^\d+$/.test(n));
+    const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
+    const range = { searchStartDate: day(-7), searchEndDate: day(90) };
+    await patch({ step: 'page', status: `서허에서 발주서 ${nos.length}건 읽는 중…` });
+    const checked = {};
+    for (let i = 0; i < nos.length; i += 40) {
+      const part = nos.slice(i, i + 40);
+      for (const r of await fetchListAll({ ...range, purchaseOrderIdArray: part.join(',') })) checked[String(r.purchaseOrderSeq)] = toInfo(r);
+    }
+    const listed = {};
+    for (const r of await fetchListAll(range)) listed[String(r.purchaseOrderSeq)] = toInfo(r);
+    await patch({ step: 'checked', checked, listed, status: `서허 발주서 ${Object.keys(checked).length}건을 읽었어요.` });
+    try { chrome.runtime.sendMessage({ type: 'PO_DONE' }); } catch (err) {}
   };
 
   let lastAsked = 0;
@@ -386,6 +424,7 @@
   };
 
   const run = async (pending) => {
+    if (pending.purpose === 'check') return runCheck(pending);
     await patch({ step: 'page', status: '발주서 목록 여는 중…' });
 
     // 화면이 뜨기를 기다렸다가, 입고예정일 시작 날짜를 넉넉히 당기고 검색한다.
@@ -469,22 +508,6 @@
     if (explicit && !fresh.some((no) => shown.includes(no))) {
       return fail(`발주서 ${fresh.join(', ')}를 서허 목록에서 찾지 못했어요(기간검색 밖일 수 있어요).`);
     }
-    // 날짜 변경 승인 확인: 양식은 안 받고, 목록에 지금 적힌 입고예정일·물류센터만 읽어 앱에 넘긴다.
-    if (pending.purpose === 'check') {
-      let checked = {};
-      await waitFor(() => Object.keys((checked = readCurrent(fresh))).length >= fresh.filter((no) => shown.includes(no)).length, 10000);
-      checked = readCurrent(fresh);
-      if (!Object.keys(checked).length) {
-        try {
-          chrome.storage.local.set({ poCheckDebug: { at: new Date().toISOString(), tables: readGrid().map((t) => ({ heads: t.heads, rows: t.rows.slice(0, 3) })) } });
-        } catch (err) {}
-        return fail('목록에서 물류센터·입고예정일 칸을 읽지 못했어요.');
-      }
-      await patch({ step: 'checked', checked, status: `발주서 ${Object.keys(checked).length}건의 입고예정일·센터를 읽었어요.` });
-      try { chrome.runtime.sendMessage({ type: 'PO_DONE' }); } catch (err) {}
-      return;
-    }
-
     // 기준번호는 실제로 받은 것 중 맨 위로 남긴다(다시 검색해도 안 나온 건 뺀다).
     const topNo = fresh.find((no) => shown.includes(no)) || fresh[0];
 

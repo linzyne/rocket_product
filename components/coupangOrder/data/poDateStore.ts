@@ -21,7 +21,7 @@ const LOCAL_KEY = 'coupangPoDateReq';
 const CHANGED = 'coupang-po-date-req-changed';
 const docId = (no: string) => no.trim().replace(/\//g, '∕');
 
-// want: 서허 요청 등록 때 적은 변경 센터·입고예정일(확장이 기억해 넘겨준 값). "적용"은 이 값으로 바꾼다.
+// want: 서허 요청 등록 때 적은 변경 센터·입고예정일(확장이 기억해 넘겨준 값). 승인됐는지(서허의 지금 값과 같은지) 볼 때 쓴다.
 // dismissedAt: 사람이 "표시 지우기"를 누른 때. 그보다 오래된 요청 기억(확장)은 다시 살리지 않는다.
 export interface DateReq { at: number; doneAt?: number; from?: string; to?: string; want?: { center: string; date: string }; dismissedAt?: number }
 const asReq = (v: unknown): DateReq => (typeof v === 'number' ? { at: v } : { at: 0, ...(v as DateReq) });
@@ -104,14 +104,22 @@ export function rememberRequested(data: Record<string, { center?: string; date?:
   ensureSignedIn().then(() => Promise.all(changed.map(no => setDoc(doc(firestore, COLLECTION, docId(no)), { no, ...next[no] }))))
     .catch(err => console.error('요청 내용 저장 실패:', err));
 }
-export const requestedOf = (no: string) => (reqs[no]?.dismissedAt ? undefined : reqs[no]?.want);
 
 // 날짜 변경 완료로 적는다(카드에 작게 "날짜변경완료"를 보여준다).
-function markDateDone(done: { no: string; from: string; to: string }[]) {
+// 요청한 값과 다른 값이 되었으면(아직 승인 전) 완료가 아니라 "요청 중"으로 둔다.
+export function markDateDone(done: { no: string; from: string; to: string }[]) {
   if (!done.length) return;
   const next = { ...reqs };
   const now = Date.now();
-  done.forEach(d => { next[d.no] = { at: next[d.no]?.at || now, doneAt: now, from: d.from, to: d.to, ...(next[d.no]?.want ? { want: next[d.no].want } : {}) }; });
+  done.forEach(d => {
+    const cur = next[d.no];
+    const want = cur?.dismissedAt ? undefined : cur?.want;
+    const [date, ...center] = d.to.split(' ');
+    const other = !!want && ((!!want.date && want.date !== date) || (!!want.center && want.center !== center.join(' ')));
+    next[d.no] = other
+      ? { at: cur.at || now, want }
+      : { at: cur?.at || now, doneAt: now, from: d.from, to: d.to, ...(want ? { want } : {}) };
+  });
   reqs = next;
   notify();
   if (!db) return;
@@ -148,7 +156,9 @@ export async function applyCurrent(nos: string[], current: Record<string, { cent
     lines.filter(l => l.place !== 'ship').forEach(l => out.push({ ...l, 물류센터: byOrder[no].center, 입고예정일: byOrder[no].date, 묶음센터: '', 묶음일자: '' }));
   }
   commit(out);
-  if (Object.keys(byOrder).length) res.moved = retargetOrders(byOrder);
+  // 줄은 이미 같아도 출고 건(카드)에 예전 센터·날짜가 남아 있을 수 있어 같이 맞춘다.
+  const all = { ...hanjungTo, ...byOrder };
+  if (Object.keys(all).length) res.moved = retargetOrders(all);
   // 한중발주 발주서 목록에 예전 센터·날짜가 남지 않게 같이 바꾼다.
   await retargetHanjungLines({ ...hanjungTo, ...byOrder }, l => reservationKey({ 발주번호: l.발주번호, 상품이름: l.상품이름, 확정수량: l.확정수량, 입고예정일: normalizeDateValue(l.입고예정일) } as OrderRow))
     .catch(err => console.error('한중발주 센터·날짜 바꾸기 실패:', err));

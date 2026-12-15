@@ -1508,14 +1508,9 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
     const whole = pickedOnly.filter((it, i) => it.lines.length === reserveItems[i].lines.length);
     const rows = rowsOf(pickedOnly);
     // 한 박스에 25개 이상 담았으면 알려 주고, 그대로 할지 묻는다(취소하면 아무것도 시작하지 않는다).
-    const heavy = shipmentCenters(rows).flatMap(c => c.boxes.map(b => ({
-      center: c.center, boxNo: b.boxNo, lines: b.lines, qty: b.lines.reduce((n, l) => n + (Number(l.확정수량) || 0), 0),
-    }))).filter(b => b.qty >= BOX_QTY_WARN);
-    if (heavy.length && !window.confirm(
-      `⚠️ 한 박스에 상품 수량이 ${BOX_QTY_WARN}개 이상이에요.\n\n` +
-      heavy.map(b => `${b.center} 박스${b.boxNo}: 총 ${b.qty}개\n${b.lines.map(l => `  - ${l.상품이름} ${l.확정수량}개`).join('\n')}`).join('\n\n') +
-      '\n\n이대로 한 박스로 쉽먼트를 할까요?\n(취소를 누르고 박스를 나눌 수 있어요)',
-    )) return;
+    const heavy = shipmentCenters(rows).some(c => c.boxes.some(b =>
+      b.lines.reduce((n, l) => n + (Number(l.확정수량) || 0), 0) >= BOX_QTY_WARN));
+    if (heavy && !window.confirm('한 박스로 쉽먼트 할까요?')) return;
     const b = startShipment(rows, whole.map(i => i.id), addresses, sender, batches);
     if (!b) return;
     // 재쉽먼트: 예전 서허 등록 표시(등록 완료·쉽먼트 번호·발송대기로)를 지워야 새 등록 결과로만 다시 채워진다.

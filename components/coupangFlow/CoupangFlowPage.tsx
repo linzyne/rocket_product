@@ -39,6 +39,7 @@ import { retargetBatches, saveShipmentBatch, allBoxes, patchShipmentBatch } from
 import { normalizeCenter } from '../coupangOrder/utils/centerName';
 import { useIsMobile } from '../../utils/useIsMobile';
 import ManualLotteReserve from './ManualLotteReserve';
+import SquareConfirm from './SquareConfirm';
 
 // 발주 > 발주 진행. 단계마다 상자를 옆으로 두고, 발주서가 지금 단계의 상자 안에 담긴다(상자 안에서는 위아래 한 줄).
 //   발주확정 → 묶음 → 쉽먼트(택배예약·서허 일괄등록) → 출력(문서·바코드) → 발송대기 → 발송완료
@@ -250,6 +251,8 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
     boxes: new Set(list.flatMap(o => o.batch ? allBoxes(o.batch)
       .filter(b => b.lines.some(l => String(l.발주번호 || '').trim() === o.no)).map(b => `${o.batch!.id}|${b.center}|${b.boxNo}`) : [])).size,
   });
+  // 한 박스에 많이 담았을 때 묻는 정사각형 팝업. 확인을 누르면 go를 이어서 한다.
+  const [boxAsk, setBoxAsk] = useState<{ go: () => void } | null>(null);
   // 박스 나누기 창(한 상품을 박스 여러 개에 나눠 담기). 쉽먼트생성 화면의 창과 같다.
   const [splitting, setSplitting] = useState<{ itemId: string; line: ShipOutLine; total: number; boxMax: number; pieces: { no: number; qty: string }[] } | null>(null);
   // 발주확정 양식·고친 수량이 바뀌면 다시 그린다.
@@ -1510,16 +1513,23 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
     // 한 박스에 25개 이상 담았으면 알려 주고, 그대로 할지 묻는다(취소하면 아무것도 시작하지 않는다).
     const heavy = shipmentCenters(rows).some(c => c.boxes.some(b =>
       b.lines.reduce((n, l) => n + (Number(l.확정수량) || 0), 0) >= BOX_QTY_WARN));
-    if (heavy && !window.confirm('한 박스로 쉽먼트 할까요?')) return;
-    const b = startShipment(rows, whole.map(i => i.id), addresses, sender, batches);
-    if (!b) return;
-    // 재쉽먼트: 예전 서허 등록 표시(등록 완료·쉽먼트 번호·발송대기로)를 지워야 새 등록 결과로만 다시 채워진다.
-    if (registered.length) markShipOuts(whole.map(i => i.id), { uploadedAt: undefined, formSavedAt: undefined, doneAt: undefined, shipmentNos: {} });
-    pickedOnly.forEach((it, i) => {
-      if (it.lines.length !== reserveItems[i].lines.length) splitShipOut(it.id, Array.from(new Set(it.lines.map(l => l.발주번호))), { batchId: b.id });
-    });
-    setPicked(new Set());
+    const go = () => {
+      const b = startShipment(rows, whole.map(i => i.id), addresses, sender, batches);
+      if (!b) return;
+      // 재쉽먼트: 예전 서허 등록 표시(등록 완료·쉽먼트 번호·발송대기로)를 지워야 새 등록 결과로만 다시 채워진다.
+      if (registered.length) markShipOuts(whole.map(i => i.id), { uploadedAt: undefined, formSavedAt: undefined, doneAt: undefined, shipmentNos: {} });
+      pickedOnly.forEach((it, i) => {
+        if (it.lines.length !== reserveItems[i].lines.length) splitShipOut(it.id, Array.from(new Set(it.lines.map(l => l.발주번호))), { batchId: b.id });
+      });
+      setPicked(new Set());
+    };
+    if (heavy) setBoxAsk({ go }); else go();
   };
+  const boxAskModal = boxAsk && (
+    // 팝업을 먼저 닫고 나서 이어서 한다(다음에 뜨는 확인 창 뒤에 이 팝업이 남지 않게).
+    <SquareConfirm text="한 박스로 쉽먼트 할까요?" onCancel={() => setBoxAsk(null)}
+      onOk={() => { const { go } = boxAsk; setBoxAsk(null); setTimeout(go, 50); }} />
+  );
   const pickFormFile = (id: string) => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -2170,6 +2180,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
         {assignWindow}
         {waybillBatch && <ShipmentWaybillModal batch={waybillBatch} onClose={() => setWaybillBatch(null)} />}
         {splitModal}
+        {boxAskModal}
       </div>
     );
   }
@@ -2527,6 +2538,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
       {assignWindow}
       {waybillBatch && <ShipmentWaybillModal batch={waybillBatch} onClose={() => setWaybillBatch(null)} />}
       {splitModal}
+      {boxAskModal}
     </div>
   );
 }

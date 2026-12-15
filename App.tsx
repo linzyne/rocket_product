@@ -119,7 +119,7 @@ const createNewProduct = (orderNumber?: number): Product => {
     countryOfOrigin: 'Made in China',
     importer: '주노엘',
     recommendedAge: '만14세이상',
-    asContact: '주노엘 01048629452',
+    asContact: '주노엘 01072971135',
     cautionNote: '화기주의',
     ...numberedFileNames(orderNumber),
     thumbnailDataUrl: '',
@@ -199,6 +199,11 @@ const getInitialProducts = (): Product[] => {
             const v = hydratedProduct[key];
             if (typeof v === 'string') (hydratedProduct as any)[key] = v.normalize('NFC');
           });
+
+          // A/S 번호가 바뀌었다(12/15). 예전 번호로 저장된 상품도 새 번호로 맞춘다.
+          if (typeof hydratedProduct.asContact === 'string') {
+            hydratedProduct.asContact = hydratedProduct.asContact.replace(/010-?4862-?9452/g, '01072971135');
+          }
 
           return hydratedProduct;
         }));

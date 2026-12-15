@@ -83,7 +83,7 @@ export const KIMCHI_COMMON_INFO: CommonInfo = {
     photos: ['송장이 보이는\n박스 사진', '문제가 되는\n부위 사진', '제품\n전체 사진'],
     warning: '사진이 없으면 상품 상태 확인이 어려워 접수가 불가합니다.',
     contactTitle: '접수 연락처',
-    phone: '010-4862-9452',
+    phone: '010-7297-1135',
     contactNote: '문자로 보내주시면 순서대로 답변드리고 처리해드립니다.',
   },
   faq: {
@@ -165,14 +165,21 @@ const PAGE_PREFIX = 'detailCommonInfo:page:';
 const TEXT_KEYS = ['deadline', 'shipping', 'refund', 'cs', 'faq'] as const;
 export const commonPageKey = (categoryId: string, pageId: string) => `${categoryId}~${pageId}`;
 
+// CS 번호가 바뀌었다(12/15). 예전 번호로 저장된 문구도 새 번호로 보이게 한다.
+const withNewPhone = (info: CommonInfo): CommonInfo => {
+  const phone = info.cs?.phone;
+  if (typeof phone !== 'string' || !/010-?4862-?9452/.test(phone)) return info;
+  return { ...info, cs: { ...info.cs, phone: phone.replace(/010-?4862-?9452/g, '010-7297-1135') } };
+};
+
 const loadPageInfo = (categoryId: string, fallbackDesign: CommonDesign, pageKey?: string): CommonInfo => {
   const cat = loadCommonInfo(categoryId, fallbackDesign);
-  if (!pageKey) return cat;
+  if (!pageKey) return withNewPhone(cat);
   const own = readJson(PAGE_PREFIX + pageKey) as Partial<CommonInfo> | null;
-  if (!own) return cat;
+  if (!own) return withNewPhone(cat);
   const merged = { ...cat } as Record<string, unknown>;
   for (const key of TEXT_KEYS) if (own[key]) merged[key] = { ...cat[key], ...own[key] };
-  return merged as unknown as CommonInfo;
+  return withNewPhone(merged as unknown as CommonInfo);
 };
 
 // 상페를 다른 카테고리로 옮길 때 그 상페의 문구도 따라가게 한다.

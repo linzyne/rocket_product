@@ -25,7 +25,7 @@ import type { ShipOutLine } from '../coupangOrder/data/shipOutStore';
 import { allLines, linesAt, isLinesReady, subscribeLines } from '../coupangOrder/data/lineStore';
 import { isShipOutsReady } from '../coupangOrder/data/shipOutStore';
 import { useShipDeadline, deadlineText } from '../coupangOrder/data/useShipDeadline';
-import { boxLabel, buildDisplayRows, expandBoxSplit, totalBoxCount, parseBoxNo, isBoxSplit, parseBoxSplit, joinBoxSplit } from '../coupangOrder/utils/dataProcessor';
+import { boxLabel, buildDisplayRows, expandBoxSplit, totalBoxCount, shipmentCenters, parseBoxNo, isBoxSplit, parseBoxSplit, joinBoxSplit } from '../coupangOrder/utils/dataProcessor';
 import { LineCheckMenu, BoxPicker, boxColor } from '../coupangOrder/components/OrderTable';
 import { HanjungOrder, subscribeHanjung, productSummary, nameKey, makeHanjungOfficeLookup, sameName, saveHanjungOrder, assignRemaining } from '../../data/hanjungStore';
 import { returnToHanjungQueue } from '../coupangOrder/data/hanjungQueueStore';
@@ -121,6 +121,9 @@ interface HubInfo { center: string; date: string; status: string; statusText: st
 interface HubCheck { at: number; asked: string[]; checked: Record<string, HubInfo>; listed: Record<string, HubInfo> }
 
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+// 한 박스에 담은 상품 수량이 이만큼 이상이면 택배예약(쉽먼트) 전에 팝업으로 알린다.
+const BOX_QTY_WARN = 25;
+
 const dayText = (ymd: string) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || '');
   if (!m) return ymd || '-';
@@ -1503,7 +1506,17 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
     // 고른 발주서 줄만 예약한다. 출고 건에 안 고른 발주서가 섞여 있으면, 예약이 시작된 뒤 고른 줄만 새 출고 건으로 떼어 낸다.
     const pickedOnly = reserveItems.map(it => ({ ...it, lines: it.lines.filter(l => toReserve.has(l.발주번호)) }));
     const whole = pickedOnly.filter((it, i) => it.lines.length === reserveItems[i].lines.length);
-    const b = startShipment(rowsOf(pickedOnly), whole.map(i => i.id), addresses, sender, batches);
+    const rows = rowsOf(pickedOnly);
+    // 한 박스에 25개 이상 담았으면 알려 주고, 그대로 할지 묻는다(취소하면 아무것도 시작하지 않는다).
+    const heavy = shipmentCenters(rows).flatMap(c => c.boxes.map(b => ({
+      center: c.center, boxNo: b.boxNo, lines: b.lines, qty: b.lines.reduce((n, l) => n + (Number(l.확정수량) || 0), 0),
+    }))).filter(b => b.qty >= BOX_QTY_WARN);
+    if (heavy.length && !window.confirm(
+      `⚠️ 한 박스에 상품 수량이 ${BOX_QTY_WARN}개 이상이에요.\n\n` +
+      heavy.map(b => `${b.center} 박스${b.boxNo}: 총 ${b.qty}개\n${b.lines.map(l => `  - ${l.상품이름} ${l.확정수량}개`).join('\n')}`).join('\n\n') +
+      '\n\n이대로 한 박스로 쉽먼트를 할까요?\n(취소를 누르고 박스를 나눌 수 있어요)',
+    )) return;
+    const b = startShipment(rows, whole.map(i => i.id), addresses, sender, batches);
     if (!b) return;
     // 재쉽먼트: 예전 서허 등록 표시(등록 완료·쉽먼트 번호·발송대기로)를 지워야 새 등록 결과로만 다시 채워진다.
     if (registered.length) markShipOuts(whole.map(i => i.id), { uploadedAt: undefined, formSavedAt: undefined, doneAt: undefined, shipmentNos: {} });

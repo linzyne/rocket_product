@@ -1493,9 +1493,9 @@ const HanjungOrderPage: React.FC = () => {
                         <tr key={p.상품이름}>
                           <td className="py-1.5 pr-3 border-t border-gray-200"><span className="inline-flex items-center gap-2 max-w-[9rem]"><ProductThumb url={imageOf(p.상품이름)} size={26} /><span className="truncate" title={p.상품이름}>{p.상품이름.replace(/^주노엘\s*/, '')}</span></span></td>
                           <td className={`${num} ${buyBg} border-t border-white text-gray-900`}>{buyQty}</td>
-                          <td className={`${num} ${buyBg} border-t border-white text-gray-700`}>{buyAmt ? won(buyAmt) : <span className="text-gray-300">-</span>}</td>
+                          <td className={`${num} ${buyBg} border-t border-white text-gray-700`}>{buyAmt ? <>{won(buyAmt)}{buyQty > 0 && <span className="block text-[11px] text-gray-500" title="개당 매입 단가(매입가 ÷ 수량, 부대비용 뺌)">개당 {won(Math.round(buyAmt / buyQty))}</span>}</> : <span className="text-gray-300">-</span>}</td>
                           <td className={`${num} ${saleBg} border-t border-white text-gray-900`}>{saleQty}</td>
-                          <td className={`${num} ${saleBg} border-t border-white text-gray-700`}>{saleAmt ? won(saleAmt) : <span className="text-gray-300">-</span>}</td>
+                          <td className={`${num} ${saleBg} border-t border-white text-gray-700`}>{saleAmt ? <>{won(saleAmt)}{saleQty > 0 && <span className="block text-[11px] text-gray-500" title="개당 매출 단가(매출가 ÷ 수량, 부가세 포함)">개당 {won(Math.round(saleAmt / saleQty))}</span>}</> : <span className="text-gray-300">-</span>}</td>
                           <td className={`${num} ${mBg} border-t border-white`}>{(() => {
                             const m = unitMargin(rows.find(r => r.p === p)!);
                             if (!m) return <span className="text-gray-300">-</span>;

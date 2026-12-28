@@ -38,17 +38,18 @@ export function startCenterCleanup() {
     setTimeout(() => stopB(), 0);
   });
 
-  // 택배주소 관리: 키(물류센터명)를 고치고, 같은 이름이 둘이 되면 앞의 것을 남긴다.
+  // 택배주소 관리: 키(물류센터명)를 고치고, 같은 이름이 둘이 되면 원래 그 이름이던 것(없으면 앞의 것)을 남긴다.
   let addrDone = false;
   const stopA = subscribeShippingSettings(({ addresses }) => {
     if (addrDone) return;
     addrDone = true;
     if (!addresses.some(a => normalizeCenter(a.key) !== a.key)) return;
     const seen = new Set<string>();
+    const already = new Set(addresses.map(a => a.key));
     const next: AddressEntry[] = [];
     for (const a of addresses) {
       const key = normalizeCenter(a.key);
-      if (seen.has(key)) continue;
+      if (seen.has(key) || (key !== a.key && already.has(key))) continue;
       seen.add(key);
       next.push({ ...a, key });
     }

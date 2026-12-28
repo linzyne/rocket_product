@@ -24,7 +24,13 @@ const docId = (no: string) => no.trim().replace(/\//g, '∕');
 // want: 서허 요청 등록 때 적은 변경 센터·입고예정일(확장이 기억해 넘겨준 값). 승인됐는지(서허의 지금 값과 같은지) 볼 때 쓴다.
 // dismissedAt: 사람이 "표시 지우기"를 누른 때. 그보다 오래된 요청 기억(확장)은 다시 살리지 않는다.
 export interface DateReq { at: number; doneAt?: number; from?: string; to?: string; want?: { center: string; date: string }; dismissedAt?: number }
-const asReq = (v: unknown): DateReq => (typeof v === 'number' ? { at: v } : { at: 0, ...(v as DateReq) });
+// 예전에 적어 둔 요청 센터도 지금 이름 규칙으로 맞춰 읽는다("경기도광주3" → "경기광주3").
+const cleanWant = (w: NonNullable<DateReq['want']>) => ({ ...w, center: normalizeCenter(w.center) });
+const asReq = (v: unknown): DateReq => {
+  if (typeof v === 'number') return { at: v };
+  const r = { at: 0, ...(v as DateReq) };
+  return r.want ? { ...r, want: cleanWant(r.want) } : r;
+};
 let reqs: Record<string, DateReq> = (() => {
   try { return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(LOCAL_KEY) || '') || {}).map(([k, v]) => [k, asReq(v)])); } catch { return {}; }
 })();
@@ -47,7 +53,7 @@ export function subscribeDateRequests(cb: (r: Record<string, DateReq>) => void):
         return [String(v.no || d.id), {
           at: Number(v.at) || 0,
           ...(v.doneAt ? { doneAt: v.doneAt, from: v.from || '', to: v.to || '' } : {}),
-          ...(v.want ? { want: v.want } : {}),
+          ...(v.want ? { want: cleanWant(v.want) } : {}),
           ...(v.dismissedAt ? { dismissedAt: Number(v.dismissedAt) } : {}),
         }];
       }));

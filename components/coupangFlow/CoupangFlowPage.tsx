@@ -631,6 +631,14 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
     const bad = (c: string, d: string) => (!!center && normalizeCenter(c) !== center) || (!!h.date && dateKeyYMD(d) !== h.date);
     return bad(o.center, o.date) || allLines().some(l => l.발주번호 === o.no && l.place !== 'trash' && bad(l.물류센터, l.입고예정일));
   };
+  // 앱은 이미 요청한 센터·날짜(최신)인데 서허만 아직 예전 값인지. 승인 전이라 그런 것이니 서허 값으로 되돌리지 않는다.
+  const hubBehind = (o: FlowOrder, h: HubInfo) => {
+    const req = dateReqs[o.no];
+    const want = req?.dismissedAt ? undefined : req?.want;
+    if (!want || (!want.center && !want.date)) return false;
+    const isWant = (c: string, d: string) => (!want.center || normalizeCenter(c) === want.center) && (!want.date || dateKeyYMD(d) === want.date);
+    return isWant(o.center, o.date) && !isWant(h.center, h.date);
+  };
   // 서허 값으로 바꾼다. 한 출고 건에 묶인 발주서끼리 값이 달라지면 먼저 떼어 낸다
   // (안 떼면 카드에는 묶음의 예전 센터가 그대로 보인다).
   const applyHub = async (nos: string[], h: HubCheck): Promise<{ changed: number; text: string }> => {
@@ -691,12 +699,14 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
     }
     const missing = h.asked.filter(no => !h.checked[no]);
     const same = orders.filter(o => h.checked[o.no] && h.asked.includes(o.no) && !differs(o, h.checked[o.no])).map(o => o.no);
-    applyHub(h.asked.filter(no => h.checked[no] && !same.includes(no)), h).then(({ changed, text }) => {
+    const behind = orders.filter(o => h.checked[o.no] && h.asked.includes(o.no) && !same.includes(o.no) && hubBehind(o, h.checked[o.no])).map(o => o.no);
+    applyHub(h.asked.filter(no => h.checked[no] && !same.includes(no) && !behind.includes(no)), h).then(({ changed, text }) => {
       setDateNote({
-        tone: missing.length ? 'error' : changed && !same.length ? 'ok' : 'info',
+        tone: missing.length ? 'error' : changed && !same.length && !behind.length ? 'ok' : 'info',
         text: [
           text,
           same.length ? `서허와 이미 같음 ${same.length}건(변경 요청했다면 아직 승인 전): ${same.join(', ')}` : '',
+          behind.length ? `서허는 아직 예전 값이라 앱의 변경한 날짜·센터를 그대로 뒀어요(승인 대기) ${behind.length}건: ${behind.join(', ')}` : '',
           missing.length ? `서허에 없는 발주서 ${missing.length}건: ${missing.join(', ')}` : '',
         ].filter(Boolean).join(' · '),
       });
@@ -712,8 +722,9 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
   const hubResult = hub && (() => {
     const asked = new Set(hub.asked);
     const live = orders.filter(o => o.stage !== 5 && asked.has(o.no));
-    const diff = live.filter(o => hub.checked[o.no] && differs(o, hub.checked[o.no]));
+    const diff = live.filter(o => hub.checked[o.no] && differs(o, hub.checked[o.no]) && !hubBehind(o, hub.checked[o.no]));
     const waiting = live.filter(o => {
+      if (hub.checked[o.no] && hubBehind(o, hub.checked[o.no])) return true;
       const req = dateReqs[o.no];
       return !!hub.checked[o.no] && !diff.includes(o) && !!req && !req.doneAt && !req.dismissedAt;
     });
@@ -2008,6 +2019,10 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
               <button style={small} onClick={() => { if (window.confirm(`${o.no}은(는) 이미 택배예약·쉽먼트 등록을 했어요.\n앱의 센터·날짜만 서허 값으로 바뀌고, 예약한 송장과 등록한 쉽먼트는 그대로예요. 맞출까요?`)) fixFromHub([o]); }}>맞추기</button>)))}
             {section('변경 승인 대기', '변경을 요청했는데 서허는 아직 예전 값이에요.', '#7c3aed', waiting.map(o => {
               const w = dateReqs[o.no]?.want;
+              const h = hub.checked[o.no];
+              // 앱은 이미 바꾼 값이면 그대로 둔다. 요청이 거절됐을 때만 사람이 서허 값으로 되돌린다.
+              if (hubBehind(o, h)) return line(o.no, <>앱 <b>{dayText(o.date)} {o.center}</b> · 서허는 아직 {dayText(h.date)} {normalizeCenter(h.center)}</>, nameOf(o),
+                <button style={small} onClick={() => { if (window.confirm(`${o.no}을(를) 서허의 예전 값(${dayText(h.date)} ${normalizeCenter(h.center)})으로 되돌릴까요?\n변경 요청이 거절됐을 때만 누르세요.`)) fixFromHub([o]); }}>서허 값으로 되돌리기</button>);
               return line(o.no, <>지금 {dayText(o.date)} {o.center}{w ? <> → 요청 {w.date ? dayText(w.date) : ''} {w.center}</> : null}</>, nameOf(o));
             }))}
             {section('앱에만 있어요', '서허에 없는 발주번호예요. 취소됐거나 다른 번호로 다시 나왔을 수 있어요. 자동으로 지우지 않아요.', '#6b7280', appOnly.map(o => line(o.no, <>{dayText(o.date)} {o.center}</>, nameOf(o))))}

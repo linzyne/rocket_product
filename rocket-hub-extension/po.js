@@ -362,9 +362,15 @@
       purchaseOrderIdArray: '', vendorPaymentInfoSeq: '', purchaseOrderStatus: '', purchaseOrderType: '', skuIdArray: '', crossdock: '', transportType: '',
       ...fields,
     });
-    const res = await fetch(`${location.origin}${LIST_PATH}?${q}`, { credentials: 'include' });
-    const json = await res.json().catch(() => null);
-    const body = json && json.success && json.body;
+    // 주소가 같으면 앞서 받아 둔 예전 목록(날짜 변경 전 값)이 다시 나올 수 있어, 저장된 것을 쓰지 않고 새로 받는다.
+    // 주소 끝에 시각도 붙여 중간에 저장된 응답까지 피한다. 서허가 그 주소를 안 받아 주면 원래 주소로 한 번 더 읽는다.
+    const read = async (extra) => {
+      const res = await fetch(`${location.origin}${LIST_PATH}?${q}${extra}`, { credentials: 'include', cache: 'reload' });
+      const json = await res.json().catch(() => null);
+      return { res, body: json && json.success && json.body };
+    };
+    let { res, body } = await read(`&_=${Date.now()}`);
+    if (!res.ok || !body) ({ res, body } = await read(''));
     if (!res.ok || !body || !Array.isArray(body.body) || typeof body.totalRecordSize !== 'number') {
       throw new Error(`서허 발주서 목록을 읽지 못했어요(${res.status}). 서허에 로그인돼 있는지 확인해 주세요.`);
     }

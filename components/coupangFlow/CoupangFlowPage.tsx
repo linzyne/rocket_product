@@ -119,7 +119,9 @@ interface FlowOrder {
 // 서허 발주서 목록에서 읽어 온 값(확장 po.js의 toInfo).
 interface HubInfo { center: string; date: string; status: string; statusText: string; regType: string; qty: number; received: number; name: string; skus: number }
 // 맞춰보기 한 번의 결과. asked = 물어본 앱 발주서, checked = 그중 서허에 있는 것, listed = 서허 목록(지난 7일~앞으로 90일)
-interface HubCheck { at: number; asked: string[]; checked: Record<string, HubInfo>; listed: Record<string, HubInfo> }
+// tickets = 발주서마다 가장 최근 날짜·센터 변경 요청의 상태(못 읽었거나 예전 확장이면 null)
+interface HubTicket { id: string; at: number; state: 'wait' | 'ok' | 'reject' | 'etc'; text: string; date?: string; center?: string }
+interface HubCheck { at: number; asked: string[]; checked: Record<string, HubInfo>; listed: Record<string, HubInfo>; tickets: Record<string, HubTicket> | null }
 
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 // 한 박스에 담은 상품 수량이 이만큼 이상이면 택배예약(쉽먼트) 전에 팝업으로 알린다.
@@ -318,7 +320,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
         if (d.step === 'checked' && d.checked) {
           checkingRef.current = null;
           if (!d.listed) { setDateNote({ tone: 'error', text: '"로켓 서허 연동" 확장이 예전 버전이에요. chrome://extensions 에서 새로고침(↻)하고 이 화면도 새로고침해 주세요.' }); return; }
-          onHubRef.current({ at: Date.now(), asked: nos, checked: d.checked, listed: d.listed });
+          onHubRef.current({ at: Date.now(), asked: nos, checked: d.checked, listed: d.listed, tickets: d.tickets || null });
           return;
         }
         if (d.status) setDateNote({ tone: 'info', text: `서허 목록 확인 중 · ${d.status}` });
@@ -700,15 +702,30 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
     const missing = h.asked.filter(no => !h.checked[no]);
     const same = orders.filter(o => h.checked[o.no] && h.asked.includes(o.no) && !differs(o, h.checked[o.no])).map(o => o.no);
     const behind = orders.filter(o => h.checked[o.no] && h.asked.includes(o.no) && !same.includes(o.no) && hubBehind(o, h.checked[o.no])).map(o => o.no);
+    // 쿠팡이 변경 요청을 어떻게 했는지 먼저 보여준다. 서허 날짜가 예전 값이어도 왜 그런지 알 수 있게.
+    const ticketOf = (no: string) => h.tickets?.[no];
+    const inState = (s: HubTicket['state']) => h.asked.filter(no => h.checked[no] && ticketOf(no)?.state === s);
+    const hubText = (no: string) => `${no} (서허 ${dayText(h.checked[no].date)} ${normalizeCenter(h.checked[no].center)})`;
+    const waitText = (no: string) => {
+      const t = ticketOf(no);
+      return t?.date || t?.center ? `${no} (서허 ${dayText(h.checked[no].date)} ${normalizeCenter(h.checked[no].center)} → 요청 ${[t.date && dayText(t.date), t.center && normalizeCenter(t.center)].filter(Boolean).join(' ')})` : hubText(no);
+    };
+    const [wait, ok, reject, etc] = [inState('wait'), inState('ok'), inState('reject'), inState('etc')];
+    const plain = same.filter(no => !ticketOf(no));
     applyHub(h.asked.filter(no => h.checked[no] && !same.includes(no) && !behind.includes(no)), h).then(({ changed, text }) => {
       setDateNote({
-        tone: missing.length ? 'error' : changed && !same.length && !behind.length ? 'ok' : 'info',
+        tone: missing.length || reject.length ? 'error' : changed && !same.length && !behind.length && !wait.length ? 'ok' : 'info',
         text: [
+          wait.length ? `⏳ 쿠팡 승인 대기 중 ${wait.length}건 — 승인되면 서허 날짜가 바뀌어요: ${wait.map(waitText).join(', ')}` : '',
+          reject.length ? `⛔ 변경 요청 거부됨 ${reject.length}건: ${reject.map(hubText).join(', ')}` : '',
+          ok.length ? `✓ 승인됨 ${ok.length}건: ${ok.map(hubText).join(', ')}` : '',
+          etc.length ? `변경 요청 상태: ${etc.map(no => `${hubText(no)} ${ticketOf(no)?.text}`).join(', ')}` : '',
           text,
-          same.length ? `서허와 이미 같음 ${same.length}건(변경 요청했다면 아직 승인 전): ${same.join(', ')}` : '',
-          behind.length ? `서허는 아직 예전 값이라 앱의 변경한 날짜·센터를 그대로 뒀어요(승인 대기) ${behind.length}건: ${behind.join(', ')}` : '',
+          plain.length ? `서허와 이미 같음 ${plain.length}건(${h.tickets ? '변경 요청 없음' : '변경 요청했다면 아직 승인 전'}): ${plain.join(', ')}` : '',
+          behind.length ? `앱의 변경한 날짜·센터는 그대로 뒀어요 ${behind.length}건: ${behind.join(', ')}${behind.some(no => reject.includes(no)) ? ' — 거부된 건은 "서허와 맞춰보기"에서 서허 값으로 되돌리세요' : ''}` : '',
           missing.length ? `서허에 없는 발주서 ${missing.length}건: ${missing.join(', ')}` : '',
-        ].filter(Boolean).join(' · '),
+          h.tickets ? '' : '변경 요청 상태는 못 읽었어요.',
+        ].filter(Boolean).join('\n'),
       });
       setPicked(new Set());
     }).catch(err => setDateNote({ tone: 'error', text: `적용하지 못했어요: ${err instanceof Error ? err.message : String(err)}` }));
@@ -1882,7 +1899,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
       )}
       {dateNote && (
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '6px 10px', borderRadius: 9, background: '#f8fafc', fontSize: 12, lineHeight: 1.5, color: noteColor }}>
-          <span style={{ flex: 1 }}>{dateNote.text}</span>
+          <span style={{ flex: 1, whiteSpace: 'pre-line' }}>{dateNote.text}</span>
           <button onClick={() => setDateNote(null)} style={{ border: 'none', background: 'transparent', color: '#9ca3af', cursor: 'pointer', fontSize: 14, lineHeight: 1 }}>×</button>
         </div>
       )}
@@ -2017,13 +2034,16 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
               <button onClick={() => fixFromHub(easy)} style={{ ...small, border: 'none', background: BLUE, color: '#fff' }}>서허 값으로 맞추기</button>)}
             {section('택배예약·쉽먼트 등록한 건인데 달라요', '예전 센터로 예약·등록했을 수 있어요. 송장과 서허 쉽먼트를 확인한 뒤 맞추세요.', ORANGE, reserved.map(o => line(o.no, change(o), nameOf(o),
               <button style={small} onClick={() => { if (window.confirm(`${o.no}은(는) 이미 택배예약·쉽먼트 등록을 했어요.\n앱의 센터·날짜만 서허 값으로 바뀌고, 예약한 송장과 등록한 쉽먼트는 그대로예요. 맞출까요?`)) fixFromHub([o]); }}>맞추기</button>)))}
-            {section('변경 승인 대기', '변경을 요청했는데 서허는 아직 예전 값이에요.', '#7c3aed', waiting.map(o => {
+            {section('변경 요청한 건', '변경을 요청했는데 서허는 아직 예전 값이에요.', '#7c3aed', waiting.map(o => {
               const w = dateReqs[o.no]?.want;
               const h = hub.checked[o.no];
+              const t = hub.tickets?.[o.no];
+              const state = t && <b style={{ color: t.state === 'reject' ? RED : t.state === 'ok' ? GREEN : '#7c3aed' }}> · {
+                t.state === 'wait' ? '⏳ 쿠팡 승인 대기 중' : t.state === 'reject' ? '⛔ 거부됨' : t.state === 'ok' ? '✓ 승인됨' : t.text}</b>;
               // 앱은 이미 바꾼 값이면 그대로 둔다. 요청이 거절됐을 때만 사람이 서허 값으로 되돌린다.
-              if (hubBehind(o, h)) return line(o.no, <>앱 <b>{dayText(o.date)} {o.center}</b> · 서허는 아직 {dayText(h.date)} {normalizeCenter(h.center)}</>, nameOf(o),
+              if (hubBehind(o, h)) return line(o.no, <>앱 <b>{dayText(o.date)} {o.center}</b> · 서허는 아직 {dayText(h.date)} {normalizeCenter(h.center)}{state}</>, nameOf(o),
                 <button style={small} onClick={() => { if (window.confirm(`${o.no}을(를) 서허의 예전 값(${dayText(h.date)} ${normalizeCenter(h.center)})으로 되돌릴까요?\n변경 요청이 거절됐을 때만 누르세요.`)) fixFromHub([o]); }}>서허 값으로 되돌리기</button>);
-              return line(o.no, <>지금 {dayText(o.date)} {o.center}{w ? <> → 요청 {w.date ? dayText(w.date) : ''} {w.center}</> : null}</>, nameOf(o));
+              return line(o.no, <>지금 {dayText(o.date)} {o.center}{w ? <> → 요청 {w.date ? dayText(w.date) : ''} {w.center}</> : null}{state}</>, nameOf(o));
             }))}
             {section('앱에만 있어요', '서허에 없는 발주번호예요. 취소됐거나 다른 번호로 다시 나왔을 수 있어요. 자동으로 지우지 않아요.', '#6b7280', appOnly.map(o => line(o.no, <>{dayText(o.date)} {o.center}</>, nameOf(o))))}
             {section('서허에만 있어요', '앱에 없는 발주서예요. "새 주문 수집"으로 받아 오세요(안 나오면 "마지막 받은 발주번호"를 이 번호보다 앞 번호로 고치고 받으세요).', BLUE, hubOnly.map(([no, v]) => line(no,

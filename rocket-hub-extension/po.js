@@ -405,6 +405,41 @@
     name: clean(r.firstSkuName),
     skus: Number(r.skuCount) || 0,
   });
+  // 입고예정일·센터 변경 요청이 쿠팡에서 어떻게 됐는지(요청 관리 화면이 목록을 받는 것과 같은 주소).
+  // 발주번호마다 가장 최근 요청 하나만 돌려준다. state: wait = 승인 대기, ok = 승인, reject = 거부, etc = 그 밖(text에 서허가 적은 말)
+  const TICKET_URL = '/plan/v1/ticket/supplier/ticketList?assignToMe=false&locale=ko';
+  const DATE_ISSUES = ['CHANGE_PO_INBOUND_DATE_AND_FC', 'Change_PO_Inbound_Date', 'Change_PO_Inbound_FC'];
+  const fetchTickets = async (nos) => {
+    const out = {};
+    for (let i = 0; i < nos.length; i += 40) {
+      const poIdList = nos.slice(i, i + 40);
+      for (let page = 1, seen = 0; ; page++) {
+        const res = await fetch(location.origin + TICKET_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          credentials: 'include',
+          cache: 'no-store',
+          body: JSON.stringify({ combineStatus: 'ALL', poIdList, issueTypeList: DATE_ISSUES, size: 100, page }),
+        });
+        const json = await res.json().catch(() => null);
+        const rows = json && json.body && json.body.content;
+        if (!res.ok || !Array.isArray(rows)) throw new Error(`요청 목록 ${res.status}`);
+        for (const r of rows) {
+          const no = String(r.poId || '');
+          const at = Date.parse(r.createdAt) || 0;
+          if (!no || (out[no] && out[no].at >= at)) continue;
+          const state = r.status === 'ACTIVE' ? 'wait' : r.resolutionCode === 'RESOLVED' ? 'ok' : r.resolutionCode === 'REJECT' ? 'reject' : 'etc';
+          // 요청할 때 적은 새 날짜·센터(끝난 요청에는 없을 수 있다)
+          let want = {};
+          try { want = JSON.parse(r.latestActCustomizedData) || {}; } catch (err) {}
+          out[no] = { id: String(r.processId || ''), at, state, date: String(want.new_edd || '').slice(0, 10), center: clean(want.new_fc_name), text: clean(r.resolutionCodeI18n || r.resolutionCode || r.status) };
+        }
+        seen += rows.length;
+        if (!rows.length || seen >= (Number(json.body.total) || 0)) break;
+      }
+    }
+    return out;
+  };
   const runCheck = async (pending) => {
     const nos = Array.from(new Set((pending.orderNos || []).map(String))).filter((n) => /^\d+$/.test(n));
     const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
@@ -417,7 +452,10 @@
     }
     const listed = {};
     for (const r of await fetchListAll(range)) listed[String(r.purchaseOrderSeq)] = toInfo(r);
-    await patch({ step: 'checked', checked, listed, status: `서허 발주서 ${Object.keys(checked).length}건을 읽었어요.` });
+    // 요청 상태를 못 읽어도 날짜·센터 확인은 그대로 끝낸다(tickets가 null이면 앱이 "못 읽음"으로 안다).
+    let tickets = null;
+    try { tickets = await fetchTickets(nos); } catch (err) {}
+    await patch({ step: 'checked', checked, listed, tickets, status: `서허 발주서 ${Object.keys(checked).length}건을 읽었어요.` });
     try { chrome.runtime.sendMessage({ type: 'PO_DONE' }); } catch (err) {}
   };
 

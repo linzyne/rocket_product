@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { printQtyList } from '../utils/printUtils';
 
 type Line = { 상품이름?: string; 확정수량?: unknown; ready?: boolean };
 
@@ -57,7 +58,7 @@ export default function ProductQtySummary({ lines, remember = true }: { lines: L
       {open && (withReady ? (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))' }}>
           <QtyTable title="준비 안 됨" color={ORANGE} items={notReady} />
-          <QtyTable title="준비됨" color={GREEN} items={ready} />
+          <QtyTable title="준비됨" color={GREEN} items={ready} onPrint={() => printQtyList(ready, '준비된 상품')} />
         </div>
       ) : (
         <QtyTable items={all} />
@@ -70,13 +71,19 @@ const OPEN_KEY = 'productQtySummaryOpen';
 const ORANGE = '#e67e22';
 const GREEN = '#27ae60';
 
-function QtyTable({ title, color, items }: { title?: string; color?: string; items: [string, number][] }) {
+function QtyTable({ title, color, items, onPrint }: { title?: string; color?: string; items: [string, number][]; onPrint?: () => void }) {
   return (
     <div style={{ borderLeft: title === '준비됨' ? '1px solid #eef0f3' : undefined, minWidth: 0 }}>
       {title && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', background: `${color}10`, borderBottom: `1px solid ${color}30` }}>
           <span style={{ fontSize: 12, fontWeight: 800, color }}>{title}</span>
           <span style={{ fontSize: 11.5, color: '#777' }}>{items.length}종 · {totalOf(items).toLocaleString()}개</span>
+          {onPrint && items.length > 0 && (
+            <button onClick={onPrint} title="이 목록을 인쇄" style={{
+              marginLeft: 'auto', padding: '2px 9px', fontSize: 11.5, fontWeight: 700, borderRadius: 6, cursor: 'pointer',
+              border: `1px solid ${color}`, background: '#fff', color,
+            }}>🖨 인쇄</button>
+          )}
         </div>
       )}
       <div style={{ maxHeight: 360, overflowY: 'auto' }}>

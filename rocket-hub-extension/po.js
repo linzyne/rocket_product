@@ -362,8 +362,7 @@
       purchaseOrderIdArray: '', vendorPaymentInfoSeq: '', purchaseOrderStatus: '', purchaseOrderType: '', skuIdArray: '', crossdock: '', transportType: '',
       ...fields,
     });
-    // 같은 날 다시 읽으면 주소가 똑같아서, 브라우저가 앞서 받아 둔 예전 값을 돌려주지 않게 늘 새로 받는다.
-    const res = await fetch(`${location.origin}${LIST_PATH}?${q}`, { credentials: 'include', cache: 'no-store' });
+    const res = await fetch(`${location.origin}${LIST_PATH}?${q}`, { credentials: 'include' });
     const json = await res.json().catch(() => null);
     const body = json && json.success && json.body;
     if (!res.ok || !body || !Array.isArray(body.body) || typeof body.totalRecordSize !== 'number') {

@@ -3,6 +3,7 @@ import type { DisplayRow } from './dataProcessor';
 import { boxesByCenter } from './dataProcessor';
 import type { AddressEntry, LotteRow, SenderInfo } from '../types';
 import { formatDateDisplay } from './dateUtils';
+import { normalizeCenter } from './centerName';
 
 // 셀을 텍스트 타입으로 강제 설정 (전화번호/우편번호 앞자리 0 보존)
 function forceTextCols(ws: XLSX.WorkSheet, rowCount: number, colIndexes: number[]) {
@@ -18,8 +19,8 @@ function forceTextCols(ws: XLSX.WorkSheet, rowCount: number, colIndexes: number[
   }
 }
 
-// 완전일치 우선, 없으면 저장된 키와 물류센터명이 서로 포함 관계면 매칭
-// 예: 저장 리스트 "로켓 대구3" ↔ 물류센터 "대구3"
+// 완전일치 우선, 없으면 센터 이름 규칙으로 맞춰 같은 것. 예: 저장 리스트 "로켓 대구3" ↔ 물류센터 "대구3"
+// (이름이 들어 있기만 하면 맞다고 보면 "인천1" 주소가 "인천14"에, "광주" 주소가 "경기광주3"에 붙어 엉뚱한 곳으로 간다.)
 function findAddressEntry(
   addresses: AddressEntry[],
   addrMap: Map<string, AddressEntry>,
@@ -28,12 +29,20 @@ function findAddressEntry(
   const exact = addrMap.get(center);
   if (exact) return exact;
 
-  const partial = addresses.find(a => {
-    const key = a.key.trim();
-    return key.includes(center) || center.includes(key);
-  });
+  // 숫자 없는 이름("로켓 서울" ↔ "서울")은 규칙이 안 고쳐 주므로 앞의 로켓·쿠팡만 떼고 본다.
+  const plain = (s: string) => normalizeCenter(s).replace(/^(로켓|쿠팡)\s*/, '');
+  const same = addresses.find(a => plain(a.key) === plain(center));
 
-  return partial ?? { phone: '', zip: '', addr1: '', addr2: '', key: center };
+  return same ?? { phone: '', zip: '', addr1: '', addr2: '', key: center };
+}
+
+// 택배 예약할 센터 중 받는 곳 전화번호나 주소가 없는 센터들. 비운 채 올리면 롯데가 예약을 받지 않는다.
+export function centersWithoutAddress(displayRows: DisplayRow[], addresses: AddressEntry[]): string[] {
+  const addrMap = new Map(addresses.map(a => [a.key.trim(), a] as const));
+  return Array.from(boxesByCenter(displayRows).keys()).filter(center => {
+    const a = findAddressEntry(addresses, addrMap, center);
+    return !String(a.phone || '').trim() || !`${a.addr1 || ''}${a.addr2 || ''}`.trim();
+  });
 }
 
 // 롯데택배 업로드 엑셀을 내려받고, 같은 파일을 돌려준다(확장이 택배사 사이트에 올릴 때 씀). 만들 게 없으면 null.

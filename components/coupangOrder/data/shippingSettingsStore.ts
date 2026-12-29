@@ -4,10 +4,11 @@
 //  appSettings/coupangShipping : { addresses, sender, updatedAt }
 //
 // 클라우드에 아직 저장된 게 없으면(처음 한 번) 이 기기에 있던 값을 올려 보낸다.
-import { doc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db, ensureSignedIn, onSnapshot } from '../../../utils/firebase';
 import type { AddressEntry, SenderInfo } from '../types';
 import { DEFAULT_ADDRESSES } from './addresses';
+import { normalizeCenter } from '../utils/centerName';
 
 const ADDR_KEY = 'shipment_addresses';
 const SENDER_KEY = 'shipment_sender';
@@ -81,4 +82,17 @@ const saveCloud = async (updates: { addresses?: AddressEntry[]; sender?: SenderI
 };
 
 export const saveAddresses = (addresses: AddressEntry[]) => saveCloud({ addresses });
+// 센터 주소를 더한다(같은 센터가 있으면 바꾼다). 이 화면에 받아 둔 목록이 예전 것일 수 있어 클라우드 목록을 새로 읽어 거기에 더한다.
+export const addAddresses = async (entries: AddressEntry[]): Promise<AddressEntry[]> => {
+  let current = loadLocalAddresses();
+  if (db) {
+    await ensureSignedIn();
+    const data = (await getDoc(doc(db, ...DOC_PATH))).data() as { addresses?: AddressEntry[] } | undefined;
+    current = data?.addresses || current;
+  }
+  const keys = new Set(entries.map(e => normalizeCenter(e.key)));
+  const next = [...current.filter(a => !keys.has(normalizeCenter(a.key))), ...entries];
+  await saveAddresses(next);
+  return next;
+};
 export const saveSender = (sender: SenderInfo) => saveCloud({ sender });

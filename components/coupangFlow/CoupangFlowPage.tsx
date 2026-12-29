@@ -40,6 +40,8 @@ import { normalizeCenter } from '../coupangOrder/utils/centerName';
 import { useIsMobile } from '../../utils/useIsMobile';
 import ManualLotteReserve from './ManualLotteReserve';
 import SquareConfirm from './SquareConfirm';
+import MissingAddressModal from './MissingAddressModal';
+import { centersWithoutAddress } from '../coupangOrder/utils/excelExport';
 
 // 발주 > 발주 진행. 단계마다 상자를 옆으로 두고, 발주서가 지금 단계의 상자 안에 담긴다(상자 안에서는 위아래 한 줄).
 //   발주확정 → 묶음 → 쉽먼트(택배예약·서허 일괄등록) → 출력(문서·바코드) → 발송대기 → 발송완료
@@ -255,6 +257,8 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
   });
   // 한 박스에 많이 담았을 때 묻는 정사각형 팝업. 확인을 누르면 go를 이어서 한다.
   const [boxAsk, setBoxAsk] = useState<{ go: () => void } | null>(null);
+  // 택배예약하려는 센터 중 택배주소가 없는 센터들(주소 넣는 팝업).
+  const [addrAsk, setAddrAsk] = useState<string[] | null>(null);
   // 박스 나누기 창(한 상품을 박스 여러 개에 나눠 담기). 쉽먼트생성 화면의 창과 같다.
   const [splitting, setSplitting] = useState<{ itemId: string; line: ShipOutLine; total: number; boxMax: number; pieces: { no: number; qty: string }[] } | null>(null);
   // 발주확정 양식·고친 수량이 바뀌면 다시 그린다.
@@ -1526,7 +1530,10 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
     묶음: `${item.center.trim()}|${item.date}`,
     묶음센터: item.center,
   }))));
-  const reserveShip = () => {
+  const reserveShip = (addrs: AddressEntry[] = addresses) => {
+    // 받는 곳 주소가 없는 센터가 있으면 먼저 주소를 받고, 저장되면 여기부터 다시 한다.
+    const noAddr = centersWithoutAddress(rowsOf(reserveItems.map(it => ({ ...it, lines: it.lines.filter(l => toReserve.has(l.발주번호)) }))), addrs);
+    if (noAddr.length) { setAddrAsk(noAddr); return; }
     const registered = pickedShipping.filter(o => o.item!.shipmentNos?.[o.no]).map(o => `${o.no}(쉽먼트 ${o.item!.shipmentNos![o.no]})`);
     const again = pickedShipping.filter(o => !o.item!.shipmentNos?.[o.no] && reservedOrder(o)).map(o => o.no);
     if (registered.length && !window.confirm(
@@ -1542,7 +1549,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
     const heavy = shipmentCenters(rows).some(c => c.boxes.some(b =>
       b.lines.reduce((n, l) => n + (Number(l.확정수량) || 0), 0) >= BOX_QTY_WARN));
     const go = () => {
-      const b = startShipment(rows, whole.map(i => i.id), addresses, sender, batches);
+      const b = startShipment(rows, whole.map(i => i.id), addrs, sender, batches);
       if (!b) return;
       // 재쉽먼트: 예전 서허 등록 표시(등록 완료·쉽먼트 번호·발송대기로)를 지워야 새 등록 결과로만 다시 채워진다.
       if (registered.length) markShipOuts(whole.map(i => i.id), { uploadedAt: undefined, formSavedAt: undefined, doneAt: undefined, shipmentNos: {} });
@@ -1553,6 +1560,10 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
     };
     if (heavy) setBoxAsk({ go }); else go();
   };
+  const addrAskModal = addrAsk && (
+    <MissingAddressModal centers={addrAsk} onCancel={() => setAddrAsk(null)}
+      onSaved={next => { setAddresses(next); setAddrAsk(null); setTimeout(() => reserveShip(next), 50); }} />
+  );
   const boxAskModal = boxAsk && (
     // 팝업을 먼저 닫고 나서 이어서 한다(다음에 뜨는 확인 창 뒤에 이 팝업이 남지 않게).
     <SquareConfirm text="한 박스로 쉽먼트 할까요?" onCancel={() => setBoxAsk(null)}
@@ -1802,7 +1813,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
       </button>
     ),
     reserveItems.length > 0 && (
-      <button key="lotte" onClick={reserveShip} style={{ ...pill('primary'), background: ORANGE }}
+      <button key="lotte" onClick={() => reserveShip()} style={{ ...pill('primary'), background: ORANGE }}
         title="고른 쉽먼트 발주서로 택배예약 → 운송장 → 서허 양식 → 서허 일괄등록까지 이어서 해요">
         🚚 택배예약·일괄등록 <span style={{ opacity: 0.8, fontWeight: 500 }}>{totalBoxCount(rowsOf(reserveItems.map(it => ({ ...it, lines: it.lines.filter(l => toReserve.has(l.발주번호)) }))))}박스</span>
       </button>
@@ -2216,6 +2227,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
         {waybillBatch && <ShipmentWaybillModal batch={waybillBatch} onClose={() => setWaybillBatch(null)} />}
         {splitModal}
         {boxAskModal}
+        {addrAskModal}
       </div>
     );
   }
@@ -2574,6 +2586,7 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
       {waybillBatch && <ShipmentWaybillModal batch={waybillBatch} onClose={() => setWaybillBatch(null)} />}
       {splitModal}
       {boxAskModal}
+      {addrAskModal}
     </div>
   );
 }

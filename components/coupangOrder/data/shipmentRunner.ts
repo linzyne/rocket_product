@@ -8,7 +8,7 @@
 // 결과를 적는 일(등록 완료·쉽먼트 번호)은 어느 탭이 해도 같아서 다 한다.
 import type { DisplayRow } from '../utils/dataProcessor';
 import { shipmentCenters, totalBoxCount, parseBoxNo } from '../utils/dataProcessor';
-import { exportLotteExcel } from '../utils/excelExport';
+import { exportLotteExcel, centersWithoutAddress } from '../utils/excelExport';
 import { fillShubForm, dataUrlToBuffer } from '../utils/shubForm';
 import { dateKeyYMD } from '../utils/dateUtils';
 import type { AddressEntry, SenderInfo } from '../types';
@@ -111,6 +111,12 @@ export function startShipment(
   const noBox = rows.filter(r => !r.isBlank && !parseBoxNo(r.쉼먼트));
   if (noBox.length) {
     alert(`박스를 안 고른 상품이 ${noBox.length}줄 있어서 시작하지 않았어요. 박스를 고른 뒤 다시 눌러 주세요.\n\n${noBox.slice(0, 10).map(r => `${r._발주번호} ${r.상품이름}`).join('\n')}${noBox.length > 10 ? '\n…' : ''}`);
+    return null;
+  }
+  // 받는 곳 주소가 없는 센터가 있으면 시작하지 않는다(안산3: 주소 없이 올라가 롯데 예약이 0건이던 일).
+  const noAddr = centersWithoutAddress(rows, addresses);
+  if (noAddr.length) {
+    alert(`${noAddr.join(', ')} 택배주소(전화번호·주소)가 없어서 시작하지 않았어요. 쉽먼트생성 화면의 "택배주소 관리"에 넣은 뒤 다시 눌러 주세요.`);
     return null;
   }
   const id = makeBatchId(batches);

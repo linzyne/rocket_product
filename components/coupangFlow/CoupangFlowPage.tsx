@@ -6,7 +6,7 @@ import { ShipmentBatch, subscribeShipments } from '../../data/shipmentStore';
 import { subscribeConfirmed, setConfirmed } from '../coupangOrder/data/poConfirmStore';
 import { resumeShipment, onNeedWaybill, STEP_LABEL, startShipment, fillAndUpload, subscribeLive, redoShipmentRegister } from '../coupangOrder/data/shipmentRunner';
 import type { LiveStatus } from '../coupangOrder/data/shipmentRunner';
-import { loadLocalAddresses, loadLocalSender, subscribeShippingSettings } from '../coupangOrder/data/shippingSettingsStore';
+import { loadLocalAddresses, loadLocalSender, subscribeShippingSettings, saveAddresses } from '../coupangOrder/data/shippingSettingsStore';
 import type { AddressEntry, SenderInfo } from '../coupangOrder/types';
 import ShipmentWaybillModal from '../coupangOrder/components/ShipmentWaybillModal';
 import type { OrderRow } from '../coupangOrder/types';
@@ -41,6 +41,7 @@ import { useIsMobile } from '../../utils/useIsMobile';
 import ManualLotteReserve from './ManualLotteReserve';
 import SquareConfirm from './SquareConfirm';
 import MissingAddressModal from './MissingAddressModal';
+import AddressManager from '../coupangOrder/components/AddressManager';
 import { centersWithoutAddress } from '../coupangOrder/utils/excelExport';
 
 // 발주 > 발주 진행. 단계마다 상자를 옆으로 두고, 발주서가 지금 단계의 상자 안에 담긴다(상자 안에서는 위아래 한 줄).
@@ -259,6 +260,8 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
   const [boxAsk, setBoxAsk] = useState<{ go: () => void } | null>(null);
   // 택배예약하려는 센터 중 택배주소가 없는 센터들(주소 넣는 팝업).
   const [addrAsk, setAddrAsk] = useState<string[] | null>(null);
+  // 센터주소입력 창(쉽먼트생성대기의 택배주소 관리와 같은 목록).
+  const [addrOpen, setAddrOpen] = useState(false);
   // 박스 나누기 창(한 상품을 박스 여러 개에 나눠 담기). 쉽먼트생성 화면의 창과 같다.
   const [splitting, setSplitting] = useState<{ itemId: string; line: ShipOutLine; total: number; boxMax: number; pieces: { no: number; qty: string }[] } | null>(null);
   // 발주확정 양식·고친 수량이 바뀌면 다시 그린다.
@@ -2288,6 +2291,10 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
             padding: '5px 10px', fontSize: 12, fontWeight: 700, borderRadius: 7, cursor: 'pointer',
             border: `1px solid ${manualLotte ? ORANGE : '#d6d3d1'}`, background: manualLotte ? '#fff7ed' : '#fff', color: manualLotte ? ORANGE : '#57534e',
           }}>📦 수동택배예약</button>
+          <button onClick={() => setAddrOpen(true)} title="물류센터별 택배 받는 곳(주소·전화번호)을 넣거나 고쳐요" style={{
+            padding: '5px 10px', fontSize: 12, fontWeight: 700, borderRadius: 7, cursor: 'pointer',
+            border: '1px solid #d6d3d1', background: '#fff', color: '#57534e',
+          }}>🗺️ 센터주소입력</button>
         </div>
         {manualLotte && <ManualLotteReserve sender={sender} onClose={() => setManualLotte(false)} />}
       </header>
@@ -2587,6 +2594,13 @@ export default function CoupangFlowPage({ onNavigate, view = 'board' }: { onNavi
       {splitModal}
       {boxAskModal}
       {addrAskModal}
+      {addrOpen && (
+        <AddressManager title="센터주소입력" addresses={addresses} onClose={() => setAddrOpen(false)}
+          onUpdate={next => {
+            setAddresses(next);
+            saveAddresses(next).catch(err => alert(`센터 주소 저장 실패: ${err instanceof Error ? err.message : String(err)}`));
+          }} />
+      )}
     </div>
   );
 }

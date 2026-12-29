@@ -5,14 +5,16 @@ interface Props {
   addresses: AddressEntry[];
   onUpdate: (addresses: AddressEntry[]) => void;
   onClose: () => void;
+  title?: string;
 }
 
-export default function AddressManager({ addresses, onUpdate, onClose }: Props) {
+export default function AddressManager({ addresses, onUpdate, onClose, title = '택배주소 관리' }: Props) {
   const [pasteText, setPasteText] = useState('');
   const [error, setError] = useState('');
   const [editList, setEditList] = useState<AddressEntry[]>(addresses);
 
-  const handleParse = () => {
+  // 붙여 넣은 줄을 목록에 합친 결과. 읽을 줄이 없으면 null(까닭은 화면에 보인다).
+  const mergePasted = (): AddressEntry[] | null => {
     setError('');
     const lines = pasteText.trim().split('\n').filter(l => l.trim());
     const parsed: AddressEntry[] = [];
@@ -33,7 +35,7 @@ export default function AddressManager({ addresses, onUpdate, onClose }: Props) 
 
     if (parsed.length === 0) {
       setError('파싱된 데이터가 없습니다. 탭으로 구분된 형식인지 확인하세요.');
-      return;
+      return null;
     }
 
     // 중복 key는 덮어씌우기
@@ -43,8 +45,19 @@ export default function AddressManager({ addresses, onUpdate, onClose }: Props) 
       if (idx >= 0) merged[idx] = p;
       else merged.push(p);
     }
+    return merged;
+  };
+
+  const handleParse = () => {
+    const merged = mergePasted();
+    if (!merged) return;
     setEditList(merged);
     setPasteText('');
+  };
+
+  // 센터 하나를 손으로 적을 빈 칸을 목록 맨 위에 만든다.
+  const handleAddBlank = () => {
+    setEditList(prev => [{ key: '', addr1: '', addr2: '', phone: '', zip: '' }, ...prev]);
   };
 
   const handleDelete = (index: number) => {
@@ -56,7 +69,14 @@ export default function AddressManager({ addresses, onUpdate, onClose }: Props) 
   };
 
   const handleSave = () => {
-    onUpdate(editList);
+    // "추가/업데이트"를 안 누르고 바로 저장해도 붙여 넣은 줄이 빠지지 않게 여기서 합친다.
+    const merged = pasteText.trim() ? mergePasted() : editList;
+    if (!merged) return;
+    const filled = merged
+      .map(a => ({ ...a, key: a.key.trim() }))
+      .filter(a => a.key || a.addr1.trim() || a.addr2.trim() || a.phone.trim() || a.zip.trim());
+    if (filled.some(a => !a.key)) { alert('물류센터명이 빈 칸이 있어요. 센터 이름(예: 안산3)을 넣어 주세요.'); return; }
+    onUpdate(filled);
     onClose();
   };
 
@@ -65,7 +85,7 @@ export default function AddressManager({ addresses, onUpdate, onClose }: Props) 
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
-          <h2 className="text-base font-semibold text-gray-800">택배주소 관리</h2>
+          <h2 className="text-base font-semibold text-gray-800">{title}</h2>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 transition-colors">
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -98,7 +118,15 @@ export default function AddressManager({ addresses, onUpdate, onClose }: Props) 
 
           {/* 현재 주소 목록 */}
           <div>
-            <p className="text-xs font-medium text-gray-500 mb-2">등록된 주소 ({editList.length}개)</p>
+            <div className="flex items-center gap-3 mb-2">
+              <p className="text-xs font-medium text-gray-500">등록된 주소 ({editList.length}개)</p>
+              <button
+                onClick={handleAddBlank}
+                className="px-3 py-1 border border-blue-300 text-blue-600 hover:bg-blue-50 text-xs font-medium rounded-lg transition-colors"
+              >
+                + 센터 직접 추가
+              </button>
+            </div>
             <div className="space-y-1.5">
               {editList.length === 0 && (
                 <p className="text-xs text-gray-400 text-center py-4">등록된 주소가 없습니다.</p>

@@ -116,7 +116,7 @@ export function startShipment(
   // 받는 곳 주소가 없는 센터가 있으면 시작하지 않는다(안산3: 주소 없이 올라가 롯데 예약이 0건이던 일).
   const noAddr = centersWithoutAddress(rows, addresses);
   if (noAddr.length) {
-    alert(`${noAddr.join(', ')} 택배주소(전화번호·주소)가 없어서 시작하지 않았어요. 쉽먼트생성 화면의 "택배주소 관리"에 넣은 뒤 다시 눌러 주세요.`);
+    alert(`${noAddr.join(', ')} 택배주소(전화번호·주소)가 없어서 시작하지 않았어요. 발주 진행 오른쪽 위 "센터주소입력"에 넣은 뒤 다시 눌러 주세요.`);
     return null;
   }
   const id = makeBatchId(batches);
